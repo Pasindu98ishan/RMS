@@ -37,6 +37,14 @@ public class Terminal extends BaseEntity {
     protected Terminal() {
     }
 
+    /** A terminal with a fixed id: dev seed only (TerminalService.createDevTerminal). */
+    public static Terminal withFixedId(UUID id, UUID branchId, String name, TerminalType type, UUID kitchenStationId, UUID orderingPointId,
+                                       String deviceTokenHash) {
+        Terminal t = new Terminal(branchId, name, type, kitchenStationId, orderingPointId, deviceTokenHash);
+        t.useFixedId(id);
+        return t;
+    }
+
     public Terminal(UUID branchId, String name, TerminalType type, UUID kitchenStationId, UUID orderingPointId, String deviceTokenHash) {
         this.branchId = branchId;
         this.name = name;

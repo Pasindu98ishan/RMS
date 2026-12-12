@@ -27,7 +27,7 @@ public class KitchenStationService {
     }
 
     /** Plain data for other modules (terminals, import); they never see the entity. */
-    public record StationInfo(UUID id, int number, String name, boolean active) {
+    public record StationInfo(UUID id, int number, String name, boolean active, int targetPrepMinutes) {
     }
 
     private final KitchenStationRepository stations;
@@ -105,6 +105,12 @@ public class KitchenStationService {
         return stations.findByBranchIdOrderByNumber(properties.branchId()).stream().map(KitchenStationService::info).toList();
     }
 
+    /** Stations by id with their target preparation time (the kitchen screen highlights a KOT that waits longer). */
+    @Transactional(readOnly = true)
+    public Map<UUID, StationInfo> infos(Collection<UUID> ids) {
+        return ids.isEmpty() ? Map.of() : stations.findAllById(ids).stream().collect(Collectors.toMap(KitchenStation::getId, KitchenStationService::info));
+    }
+
     /** The station when it exists and is active (a KITCHEN terminal or an item may only use those). */
     @Transactional(readOnly = true)
     public Optional<StationInfo> findActive(UUID id) {
@@ -131,7 +137,7 @@ public class KitchenStationService {
     }
 
     private static StationInfo info(KitchenStation s) {
-        return new StationInfo(s.getId(), s.getNumber(), s.getName(), s.isActive());
+        return new StationInfo(s.getId(), s.getNumber(), s.getName(), s.isActive(), s.getTargetPrepMinutes());
     }
 
     private static Map<String, Object> snapshot(KitchenStation s) {

@@ -45,8 +45,11 @@ public class MenuImportService {
     public record CategoryRow(int row, String name, Integer sortOrder) {
     }
 
-    /** One parsed row of the menu items file. {@code foreignPrice} and {@code active} are null when empty. */
-    public record ItemRow(int row, String code, String name, String category, Integer station, BigDecimal localPrice,
+    /**
+     * One parsed row of the menu items file. {@code foreignPrice} and {@code active} are null when empty.
+     * {@code counterItem}: the station cell was C (CR-3); {@code station} is then null.
+     */
+    public record ItemRow(int row, String code, String name, String category, Integer station, boolean counterItem, BigDecimal localPrice,
                           BigDecimal foreignPrice, List<String> modifierGroups, Boolean active) {
     }
 
@@ -229,7 +232,7 @@ public class MenuImportService {
         List<AuditRecord> audits = new ArrayList<>();
         for (ItemRow r : rows) {
             UUID categoryId = lookups.categories().get(key(r.category())).getId();
-            UUID stationId = lookups.stations().get(r.station()).getId();
+            UUID stationId = r.counterItem() ? null : lookups.stations().get(r.station()).getId();
             List<UUID> groupIds = r.modifierGroups().stream().map(g -> lookups.groups().get(key(g)).getId()).distinct().toList();
             BigDecimal local = r.localPrice().setScale(2);
             BigDecimal foreign = r.foreignPrice() == null ? null : r.foreignPrice().setScale(2);
@@ -249,7 +252,7 @@ public class MenuImportService {
                 continue;
             }
             boolean active = r.active() == null ? item.isActive() : r.active();
-            boolean same = item.getName().equals(r.name().trim()) && item.getCategoryId().equals(categoryId) && item.getStationId().equals(stationId)
+            boolean same = item.getName().equals(r.name().trim()) && item.getCategoryId().equals(categoryId) && java.util.Objects.equals(item.getStationId(), stationId)
                     && item.isActive() == active && item.localPrice().compareTo(local) == 0 && sameAmount(item.foreignPrice(), foreign)
                     && item.getModifierGroupIds().equals(groupIds);
             if (same) {

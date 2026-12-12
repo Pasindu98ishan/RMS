@@ -137,6 +137,26 @@ export const routes: RouteRecordRaw[] = [
         },
       },
       {
+        path: 'riders',
+        name: 'admin-riders',
+        component: () => import('@/modules/admin/riders/RidersView.vue'),
+        meta: {
+          anyOf: only('RIDER_LIST_MANAGE'),
+          title: 'Riders',
+          nav: { label: 'Riders', icon: 'pi pi-user', group: 'Floor and delivery' },
+        },
+      },
+      {
+        path: 'customers',
+        name: 'admin-customers',
+        component: () => import('@/modules/admin/customers/CustomersView.vue'),
+        meta: {
+          anyOf: only('CUSTOMER_MANAGE'),
+          title: 'Customers',
+          nav: { label: 'Customers', icon: 'pi pi-id-card', group: 'Floor and delivery' },
+        },
+      },
+      {
         path: 'reasons',
         name: 'admin-reasons',
         component: () => import('@/modules/admin/reasons/ReasonsView.vue'),
@@ -220,6 +240,24 @@ export const routes: RouteRecordRaw[] = [
         meta: { anyOf: POS_AREA, title: 'POS' },
       },
       {
+        path: 'order/:id',
+        name: 'pos-order',
+        component: () => import('@/modules/pos/OrderView.vue'),
+        meta: { anyOf: POS_AREA, title: 'Order' },
+      },
+      {
+        path: 'orders',
+        name: 'pos-orders',
+        component: () => import('@/modules/pos/OrdersView.vue'),
+        meta: { anyOf: POS_AREA, title: 'Open orders' },
+      },
+      {
+        path: 'delivery',
+        name: 'pos-delivery',
+        component: () => import('@/modules/pos/DeliveryBoardView.vue'),
+        meta: { anyOf: POS_AREA, title: 'Delivery board' },
+      },
+      {
         path: 'availability',
         name: 'pos-availability',
         component: () => import('@/modules/admin/menu/AvailabilityView.vue'),
@@ -237,6 +275,12 @@ export const routes: RouteRecordRaw[] = [
         name: 'kitchen-board',
         component: () => import('@/modules/kitchen/KitchenBoardView.vue'),
         meta: { anyOf: KITCHEN_AREA, title: 'Kitchen' },
+      },
+      {
+        path: 'done',
+        name: 'kitchen-done',
+        component: () => import('@/modules/kitchen/KitchenDoneView.vue'),
+        meta: { anyOf: KITCHEN_AREA, title: 'Kitchen - done' },
       },
     ],
   },

@@ -24,6 +24,17 @@ M1.1 adds kitchen stations, categories, menu items with two price lists, modifie
 10. **Dev sample data** is created only when missing and never changes existing records, so a developer's edits survive a restart. It goes through the import services, so it is also a test of them.
 11. **Module boundaries.** `menu`, `floor` and `dataimport` follow ADR-001: other modules see only plain records from the `service` package (`StationInfo`, `OrderingPointInfo`, `ImportCounts`), never entities or repositories. An ArchUnit test enforces it.
 
+12. **Counter items (2026-12-09, CR-3, client decision 11, contract 0.6.0).** An item may be a counter item: it has no
+    station, makes no KOT and is handed over by the cashier. `counterItem` is stored (`menu_item.counter_item`, V13) and
+    the DB keeps `counter_item = (kitchen_station_id IS NULL)`, so "exactly one station" (P1-MENU-07) now holds for every
+    kitchen item. A counter item with a station, or a kitchen item without one, is 422 on `stationId` (no silent
+    clearing: the form hides the station). Custom order items follow the same rule on `customItem.kitchenStationId`.
+    Order lines snapshot the flag when they are added, like the price, so changing an item later does not move lines
+    already ordered. Import: the `station` cell accepts `C` (any case) for a counter item; a re-import with a number makes
+    it a kitchen item again. Dev sample data: Bottled water and Soft drink are counter items; an older dev database gets
+    them converted while they still sit on their seeded station 3 (an exception to decision 10, asked for by the lead).
+    No category default (kept per item, per the scope).
+
 ## Consequences
 - `data-model.md` should list `modifier_group.active`, `ordering_point.sort_order` and the settings keys `menu` and `availability_reset`.
 - The frontend refreshes `/menu/pos` periodically instead of subscribing to menu events.

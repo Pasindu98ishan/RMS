@@ -1,12 +1,25 @@
 ﻿<script setup lang="ts">
-/** /admin/terminals - registered devices (P1-AUTH-04). */
-import { onMounted, ref, watch } from 'vue'
+/**
+ * /admin/terminals - registered devices (P1-AUTH-04). POS terminals have "Print test receipt" with the
+ * status of the job just queued (P1-BILL-05), followed with getPrintJob (works from any session).
+ * With no print agent connected the server fails the job after 60 s ("No print agent connected").
+ */
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import Button from 'primevue/button'
 import TerminalEditDialog from './TerminalEditDialog.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import { printingApi } from '@/api/printing'
 import { terminalsApi } from '@/api/terminals'
-import { TERMINAL_TYPE_LABEL, TERMINAL_TYPES, type TerminalSummary, type TerminalType } from '@/api/types'
+import {
+  PRINT_JOB_STATUS_LABEL,
+  TERMINAL_TYPE_LABEL,
+  TERMINAL_TYPES,
+  type PrintJob,
+  type TerminalSummary,
+  type TerminalType,
+} from '@/api/types'
+import { formatClock } from '@/utils/time'
 import { useAction } from '@/composables/useAction'
 import { useNotify } from '@/composables/useNotify'
 import { useTerminalStore } from '@/stores/terminal'
@@ -57,6 +70,56 @@ async function deactivate() {
 }
 
 const isThisDevice = (t: TerminalSummary) => t.id === terminalStore.terminalId
+
+// ---- test receipt (P1-BILL-05)
+const hasPrinter = (t: TerminalSummary) =>
+  t.active && (t.type === 'CASHIER_POS' || t.type === 'RECEPTION_POS')
+const lastJob = ref<Record<string, PrintJob>>({})
+const printing = ref<string | null>(null)
+const polls = new Map<string, ReturnType<typeof setTimeout>>()
+
+const JOB_CHIP: Record<PrintJob['status'], string> = {
+  QUEUED: 'chip-muted',
+  SENT: 'chip-warn',
+  PRINTED: 'chip-ok',
+  FAILED: 'chip-danger',
+}
+
+/** Follows a job until PRINTED / FAILED: every 2 s, then every 5 s, for up to 90 s (the server fails it after 60 s). */
+function follow(terminalId: string, jobId: string, elapsedMs = 0) {
+  clearTimeout(polls.get(terminalId))
+  if (elapsedMs > 90_000) return
+  const wait = elapsedMs < 20_000 ? 2000 : 5000
+  polls.set(
+    terminalId,
+    setTimeout(async () => {
+      try {
+        const job = await printingApi.get(jobId)
+        lastJob.value = { ...lastJob.value, [terminalId]: job }
+        if (job.status === 'QUEUED' || job.status === 'SENT') follow(terminalId, jobId, elapsedMs + wait)
+      } catch {
+        /* stop following; the button can be tapped again */
+      }
+    }, wait),
+  )
+}
+
+async function testPrint(t: TerminalSummary) {
+  if (printing.value) return
+  printing.value = t.id
+  try {
+    const job = await printingApi.testPrint(t.id)
+    lastJob.value = { ...lastJob.value, [t.id]: job }
+    notify.info('Test receipt queued', t.name)
+    follow(t.id, job.id)
+  } catch (e) {
+    notify.error(e, 'Could not queue the test receipt')
+  } finally {
+    printing.value = null
+  }
+}
+
+onBeforeUnmount(() => polls.forEach((id) => clearTimeout(id)))
 </script>
 
 <template>
@@ -135,6 +198,27 @@ const isThisDevice = (t: TerminalSummary) => t.id === terminalStore.terminalId
             <td data-label="" class="no-label">
               <div class="actions">
                 <Button
+                  v-if="hasPrinter(t)"
+                  label="Print test receipt"
+                  icon="pi pi-print"
+                  size="small"
+                  outlined
+                  :loading="printing === t.id"
+                  :disabled="!!printing"
+                  :data-testid="`terminal-test-print-${t.name}`"
+                  @click="testPrint(t)"
+                />
+                <span
+                  v-if="lastJob[t.id]"
+                  class="chip job"
+                  :class="JOB_CHIP[lastJob[t.id]!.status]"
+                  :title="lastJob[t.id]!.error ?? ''"
+                  :data-testid="`terminal-print-status-${t.name}`"
+                  >{{ PRINT_JOB_STATUS_LABEL[lastJob[t.id]!.status] }}
+                  {{ formatClock(new Date(lastJob[t.id]!.createdAt))
+                  }}<template v-if="lastJob[t.id]!.error">: {{ lastJob[t.id]!.error }}</template></span
+                >
+                <Button
                   v-if="t.active"
                   label="Edit"
                   icon="pi pi-pencil"
@@ -191,6 +275,10 @@ const isThisDevice = (t: TerminalSummary) => t.id === terminalStore.terminalId
 <style scoped>
 .this {
   margin-left: 6px;
+}
+
+.job {
+  align-self: center;
 }
 
 .empty {

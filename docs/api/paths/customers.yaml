@@ -1,0 +1,138 @@
+# Paths: customers (M1.2, docs/requirements/m1.2-scope.md §6). Not x-terminal: the admin customer list works in a
+# personal session too; orders that use a customer need a terminal session themselves.
+# Updates are PUT (full replacement), like every other update in this contract (the scope note said PATCH).
+# Change log (breaking changes are listed here with the date):
+# - 2026-11-28 v0.4.0 added for M1.2. Not breaking.
+/customers:
+  get:
+    tags: [customers]
+    operationId: findCustomers
+    summary: 'Find customers'
+    description: >-
+      `phone` finds the customer with exactly that number (spaces and dashes ignored), for the POS lookup that
+      pre-fills name and address (P1-ORD-08): an empty page means "new phone, quick-create". `q` searches name and
+      phone (contains, case-insensitive) for the admin list. Without either, all customers. Sorted by name.
+    x-permission: CUSTOMER_MANAGE
+    x-requirements: [P1-ORD-08, P1-CRD-01]
+    parameters:
+      - name: phone
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 20
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 100
+      - name: creditStatus
+        in: query
+        required: false
+        schema:
+          $ref: '../components/customers.yaml#/components/schemas/CreditStatus'
+      - $ref: '../components/common.yaml#/components/parameters/Page'
+      - $ref: '../components/common.yaml#/components/parameters/Size'
+    responses:
+      '200':
+        description: 'A page of customers.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/customers.yaml#/components/schemas/CustomerPage'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+  post:
+    tags: [customers]
+    operationId: createCustomer
+    summary: 'Create a customer'
+    description: >-
+      Quick-create from the order screen or the admin list. 409 CUSTOMER_PHONE_TAKEN. Writes CREATE (CUSTOMER).
+    x-permission: CUSTOMER_MANAGE
+    x-requirements: [P1-CRD-01, P1-ORD-08, P1-AUD-01]
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/customers.yaml#/components/schemas/CreateCustomerRequest'
+    responses:
+      '201':
+        description: 'Customer created.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/customers.yaml#/components/schemas/Customer'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '409':
+        $ref: '../components/common.yaml#/components/responses/Conflict'
+      '422':
+        $ref: '../components/common.yaml#/components/responses/ValidationFailed'
+
+/customers/{customerId}:
+  parameters:
+    - $ref: '../components/common.yaml#/components/parameters/CustomerId'
+  get:
+    tags: [customers]
+    operationId: getCustomer
+    summary: 'Get a customer'
+    x-permission: CUSTOMER_MANAGE
+    x-requirements: [P1-CRD-01]
+    responses:
+      '200':
+        description: 'The customer.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/customers.yaml#/components/schemas/Customer'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+  put:
+    tags: [customers]
+    operationId: updateCustomer
+    summary: 'Update a customer'
+    description: >-
+      Includes blocking and unblocking credit (creditStatus). Existing orders keep their customer; a BLOCKED
+      customer gets no new credit orders. 409 CUSTOMER_PHONE_TAKEN, 409 VERSION_CONFLICT. Writes UPDATE (CUSTOMER)
+      with before/after.
+    x-permission: CUSTOMER_MANAGE
+    x-requirements: [P1-CRD-01, P1-AUD-01]
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/customers.yaml#/components/schemas/UpdateCustomerRequest'
+    responses:
+      '200':
+        description: 'Customer updated.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/customers.yaml#/components/schemas/Customer'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+      '409':
+        $ref: '../components/common.yaml#/components/responses/Conflict'
+      '422':
+        $ref: '../components/common.yaml#/components/responses/ValidationFailed'

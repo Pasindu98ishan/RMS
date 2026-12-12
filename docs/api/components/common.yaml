@@ -54,7 +54,11 @@ components:
             IDEMPOTENCY_MISMATCH, TOO_MANY_ATTEMPTS, CATEGORY_NAME_TAKEN, ITEM_CODE_TAKEN,
             MODIFIER_GROUP_NAME_TAKEN, TABLE_NUMBER_TAKEN, DELIVERY_AREA_NAME_TAKEN, REASON_TEXT_TAKEN,
             STATION_NAME_TAKEN, STATION_IN_USE, IMPORT_FILE_INVALID, TERMINAL_REQUIRED,
-            TERMINAL_REQUIRED_FOR_USER. New codes may be added; clients fall back to `detail`.
+            TERMINAL_REQUIRED_FOR_USER. M1.2: ILLEGAL_STATUS_TRANSITION, ITEM_UNAVAILABLE,
+            LINE_NOT_EDITABLE, TABLE_OCCUPIED, PRICE_LIST_MISMATCH, CUSTOMER_BLOCKED, ORDER_HELD,
+            BUSINESS_DAY_CLOSED, CUSTOMER_PHONE_TAKEN, RIDER_PHONE_TAKEN, NOT_IMPLEMENTED (an operation
+            still being built). M1.3: UNDO_EXPIRED, AGENT_UNAUTHORIZED.
+            New codes may be added; clients fall back to `detail`.
           examples: ['VERSION_CONFLICT']
         fieldErrors:
           type: array
@@ -271,6 +275,64 @@ components:
         format: uuid
     DeliveryAreaId:
       name: areaId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    CustomerId:
+      name: customerId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    RiderId:
+      name: riderId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    KotId:
+      name: kotId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    PrintJobId:
+      name: jobId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    AgentTerminalId:
+      name: X-Terminal-Id
+      in: header
+      required: true
+      description: The terminal the print agent runs for (ADR-009).
+      schema:
+        type: string
+        format: uuid
+    AgentDeviceToken:
+      name: X-Device-Token
+      in: header
+      required: true
+      description: The terminal's device token from registration (ADR-009). Never logged.
+      schema:
+        type: string
+        minLength: 1
+    OrderId:
+      name: orderId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    OrderLineId:
+      name: lineId
       in: path
       required: true
       schema:

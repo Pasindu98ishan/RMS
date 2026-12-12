@@ -210,6 +210,21 @@ test.describe('P1-IMP-01 menu items', { tag: '@api' }, () => {
     expect(two.stationId).not.toBe(one.stationId);
   });
 
+  test('P1-IMP-01-T30 station C imports a counter item (CR-3); a re-import keeps it; an unknown station value is still an error', async ({ owner }) => {
+    const t = await setup(owner);
+    const code = `IM${t}C`;
+    const r = await importFile(owner, 'MENU_ITEMS', csv(ITEM_HEADER, `${code},Bottled water,IM ${t} A,C,120.00,,,Y`));
+    expect(r.report).toMatchObject({ ok: true, counts: { created: 1 } });
+    const items = await listItemsByPrefix(owner, `IM${t}`);
+    const water = await json<Schemas['MenuItem']>(await owner.get(EPM.item(items.find((i) => i.code === code)!.id)));
+    expect(water.counterItem).toBe(true);
+    expect(water.stationId).toBeUndefined();
+    const again = await importFile(owner, 'MENU_ITEMS', csv(ITEM_HEADER, `${code},Bottled water,IM ${t} A,C,120.00,,,Y`));
+    expect(again.report.counts).toMatchObject({ created: 0, updated: 0, unchanged: 1 });
+    const bad = await importFile(owner, 'MENU_ITEMS', csv(ITEM_HEADER, `${code}X,Juice,IM ${t} A,Z,120.00,,,Y`));
+    expect(bad.report.ok).toBe(false);
+  });
+
   test('P1-IMP-01-T21 re-importing an existing code updates that item (never a duplicate); a price change writes PRICE_CHANGED', async ({ owner }) => {
     const t = await setup(owner);
     const code = `IM${t}1`;

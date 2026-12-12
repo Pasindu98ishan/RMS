@@ -222,6 +222,15 @@ public class SettingsService {
                 version, updatedAt);
     }
 
+    /**
+     * Service charge rate for an order type given by name (DINE_IN, TAKEAWAY or DELIVERY), for modules that
+     * cannot use the settings domain enum.
+     */
+    @Transactional(readOnly = true)
+    public BigDecimal serviceChargeRate(String orderType) {
+        return serviceChargeRate(ServiceChargeOrderType.valueOf(orderType));
+    }
+
     /** Service charge rate copied onto new orders (ADR-002). */
     @Transactional(readOnly = true)
     public BigDecimal serviceChargeRate(ServiceChargeOrderType type) {

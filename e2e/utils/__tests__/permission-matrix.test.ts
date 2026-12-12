@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
-import { findAuditMutations } from '../contract-checks';
+import { findAuditMutations, isKnownContractBug } from '../contract-checks';
 import { SAMPLE_UUID, loadOpenApi, parseOpenApiText, sampleFromSchema } from '../openapi';
 import {
   type PermissionCase,
@@ -169,8 +169,9 @@ test.describe('buildPermissionCases', () => {
     expect(caseFor('exportPosReports', 'cashier').expectation).toBe('deny');
   });
 
-  test('footnote ¹ grants are allowed but flagged defaultOnly; dine-in scope is scoped', () => {
-    expect(caseFor('createOrder', 'receptionist')).toMatchObject({ expectation: 'allow-scoped', scope: 'dine-in', defaultOnly: true });
+  test('receptionist ORDER_CREATE is a plain grant since Q-M12-1 (non-dine-in needs ORDER_CREATE_NON_DINE_IN); ¹ grants are defaultOnly', () => {
+    expect(caseFor('createOrder', 'receptionist').expectation).toBe('allow');
+    expect(caseFor('voidBill', 'receptionist').expectation).toBe('deny');
     expect(caseFor('createOrder', 'cashier').expectation).toBe('allow');
     expect(caseFor('createOrder', 'kitchen').expectation).toBe('deny');
   });
@@ -363,12 +364,53 @@ test.describe('session-type dimension (ADR-008, x-terminal)', () => {
   });
 });
 
+
 test.describe('real bundled contract (skipped until build/openapi.bundled.yaml exists)', () => {
+  test('P1-AUTH-04 M1.2/M1.3: exactly the 19 order and 10 kitchen / print-queue operations are x-terminal REQUIRED; customers, riders, test print and the agent operations are not', () => {
+    const bundle = path.resolve(__dirname, '..', '..', '..', 'build', 'openapi.bundled.yaml');
+    test.skip(!existsSync(bundle), 'bundle not built');
+    const real = generatePermissionMatrix(bundle);
+    const required = real.operations.filter((o) => o.terminalRequired).map((o) => o.operationId).sort();
+    expect(required).toEqual(
+      [
+        'addOrderLine', 'assignRider', 'changeOrderPriceList', 'createOrder', 'getOrder', 'getTableStatuses', 'holdOrder',
+        'listOrders', 'markOrderDelivered', 'markOrderPickedUp', 'markOrderServed', 'mergeOrders', 'moveOrderTable',
+        'recallOrder', 'removeOrderLine', 'sendOrderToKitchen', 'splitOrder', 'updateOrder', 'updateOrderLine',
+        // M1.3 (contract 0.5.0): kitchen and POS print-queue operations
+        'getKot', 'getStationStatuses', 'kitchenHeartbeat', 'listDoneKots', 'listKots', 'listPrintJobs', 'resendKot',
+        'retryPrintJob', 'undoKotStatus', 'updateKotStatus',
+      ].sort(),
+    );
+    // agent and admin print operations are not terminal-bound (ADR-009: the agent has no session at all)
+    for (const id of ['createTestPrint', 'ackPrintJob', 'listAgentPrintJobs']) {
+      expect(real.operations.find((o) => o.operationId === id)?.terminalRequired, id).toBe(false);
+    }
+    for (const id of ['findCustomers', 'createCustomer', 'getCustomer', 'updateCustomer', 'listRiders', 'createRider', 'updateRider']) {
+      expect(real.operations.find((o) => o.operationId === id)?.terminalRequired, id).toBe(false);
+    }
+    const ownerCases = real.sessionCases.filter((c) => c.role === 'owner' && required.includes(c.operationId));
+    expect(ownerCases).toHaveLength(29);
+    for (const c of ownerCases) expect(c.expectCode, c.title).toBe('TERMINAL_REQUIRED');
+    // rider holds LOGIN_ANY_DEVICE but no order permission: plain 403, no TERMINAL_REQUIRED code expected
+    expect(real.sessionCases.find((c) => c.role === 'rider' && c.operationId === 'createOrder')?.expectCode).toBeUndefined();
+  });
+
+  test('P1-MENU-04 changeOrderPriceList names the permission its approver needs (x-approval-permission ORDER_PRICE_LIST_CHANGE_SENT)', () => {
+    const bundle = path.resolve(__dirname, '..', '..', '..', 'build', 'openapi.bundled.yaml');
+    test.skip(!existsSync(bundle), 'bundle not built');
+    const real = generatePermissionMatrix(bundle);
+    expect(real.operations.find((o) => o.operationId === 'changeOrderPriceList')?.approvalPermission).toBe('ORDER_PRICE_LIST_CHANGE_SENT');
+    expect(real.problems.filter(isKnownContractBug)).toEqual([]);
+    // owner and manager hold the PIN grant; the cashier does not
+    const byRole = Object.fromEntries(real.approvalCases.filter((c) => c.operationId === 'changeOrderPriceList').map((c) => [c.approverRole, c.expectation]));
+    expect(byRole).toMatchObject({ owner: 'approve', manager: 'approve', cashier: 'reject', kitchen: 'reject' });
+  });
+
   const bundle = path.resolve(__dirname, '..', '..', '..', 'build', 'openapi.bundled.yaml');
   test('P1-RBAC-03 generator reads the real spec with zero contract errors and a case for every operation', () => {
     test.skip(!existsSync(bundle), 'bundle not built');
     const real = generatePermissionMatrix(bundle);
-    expect(real.problems.filter((p) => p.severity === 'error')).toEqual([]);
+    expect(real.problems.filter((p) => p.severity === 'error' && !isKnownContractBug(p))).toEqual([]);
     expect(real.operations.length).toBeGreaterThan(0);
     const covered = new Set(real.cases.map((c) => c.operationId));
     for (const op of real.operations) expect(covered.has(op.operationId), op.operationId).toBe(true);

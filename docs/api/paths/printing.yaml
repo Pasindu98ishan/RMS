@@ -1,0 +1,205 @@
+# Paths: printing (M1.3, docs/requirements/m1.3-scope.md §4, ADR-009). Two kinds of caller:
+# - POS / admin users with a bearer token (listPrintJobs, retryPrintJob need a terminal session; createTestPrint does not);
+# - the print agent, which has no user: it sends X-Terminal-Id + X-Device-Token (security: [], x-permission: PUBLIC,
+#   x-device-auth: true). A wrong or revoked token is 401 AGENT_UNAUTHORIZED; a job of another terminal is 403.
+# Change log (breaking changes are listed here with the date):
+# - 2026-11-30 v0.5.0 added for M1.3. Not breaking.
+# - 2026-12-03 v0.5.0 getPrintJob added (owner on a phone follows a test print). Not breaking.
+/terminals/{terminalId}/test-print:
+  post:
+    tags: [printing]
+    operationId: createTestPrint
+    summary: 'Print a test receipt'
+    description: >-
+      Queues a TEST receipt (the P1-BILL-07 layout with a sample bill, and a drawer kick) for a Cashier or Reception POS
+      terminal so the agent, the printer and the drawer can be checked before real bills exist (P1-BILL-05). 422 for a
+      terminal type without a receipt printer, 409 for a deactivated terminal. Audit-logged.
+    x-permission: TERMINAL_MANAGE
+    x-requirements: [P1-BILL-05, P1-AUD-01]
+    parameters:
+      - $ref: '../components/common.yaml#/components/parameters/TerminalIdPath'
+    responses:
+      '201':
+        description: 'The queued job.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/printing.yaml#/components/schemas/PrintJob'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+      '409':
+        $ref: '../components/common.yaml#/components/responses/Conflict'
+      '422':
+        $ref: '../components/common.yaml#/components/responses/ValidationFailed'
+
+/print-jobs:
+  get:
+    tags: [printing]
+    operationId: listPrintJobs
+    summary: 'List print jobs'
+    description: >-
+      Newest first, without the document. A POS sees its own terminal's jobs (`terminalId` defaults to the caller's
+      terminal); another terminal's jobs need TERMINAL_MANAGE (403 otherwise). `status=FAILED` is the "Receipt not
+      printed - retry" list.
+    x-permission: [ORDER_VIEW, BILL_REPRINT]
+    x-terminal: REQUIRED
+    x-requirements: [P1-BILL-05]
+    parameters:
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '../components/printing.yaml#/components/schemas/PrintJobStatus'
+      - name: terminalId
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - $ref: '../components/common.yaml#/components/parameters/Size'
+    responses:
+      '200':
+        description: 'Jobs.'
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '../components/printing.yaml#/components/schemas/PrintJob'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+
+/print-jobs/{jobId}:
+  get:
+    tags: [printing]
+    operationId: getPrintJob
+    summary: 'Get one print job'
+    description: >-
+      One job with its document, so Admin -> Terminals can follow a test print from a personal session (no terminal
+      needed). TERMINAL_MANAGE may read any terminal's job. Otherwise (BILL_REPRINT) the caller must be in a terminal
+      session on the job's own terminal: another terminal's job, or no terminal session, is 403.
+    x-permission: [TERMINAL_MANAGE, BILL_REPRINT]
+    x-requirements: [P1-BILL-05]
+    parameters:
+      - $ref: '../components/common.yaml#/components/parameters/PrintJobId'
+    responses:
+      '200':
+        description: 'The job.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/printing.yaml#/components/schemas/PrintJob'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+
+/print-jobs/{jobId}/retry:
+  parameters:
+    - $ref: '../components/common.yaml#/components/parameters/PrintJobId'
+  post:
+    tags: [printing]
+    operationId: retryPrintJob
+    summary: 'Retry a failed print job'
+    description: >-
+      Puts a FAILED job back in the queue of its terminal and pushes it to the agent. Only a job of the caller's own
+      terminal (TERMINAL_MANAGE: any terminal). 409 ILLEGAL_STATUS_TRANSITION unless the job is FAILED. Audit-logged.
+    x-permission: BILL_REPRINT
+    x-terminal: REQUIRED
+    x-requirements: [P1-BILL-05, P1-AUD-01]
+    responses:
+      '200':
+        description: 'The job, QUEUED again.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/printing.yaml#/components/schemas/PrintJob'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+      '409':
+        $ref: '../components/common.yaml#/components/responses/Conflict'
+
+/print-jobs/{jobId}/ack:
+  # jobId is declared on the operation: with $ref parameters at both levels openapi-generator drops the path-level one.
+  post:
+    tags: [printing]
+    operationId: ackPrintJob
+    summary: 'Agent: report a print result'
+    description: >-
+      Called by the print agent (ADR-009), never by a user. The job must belong to the agent's own terminal (403
+      otherwise, nothing changes). Idempotent: PRINTED again is 200 and changes nothing, and a PRINTED job is never set
+      back to FAILED. A FAILED report raises PRINT_FAILED on /topic/pos.alerts so the POS can offer a retry.
+    security: []
+    x-permission: PUBLIC
+    x-device-auth: true
+    x-requirements: [P1-BILL-05]
+    parameters:
+      - $ref: '../components/common.yaml#/components/parameters/PrintJobId'
+      - $ref: '../components/common.yaml#/components/parameters/AgentTerminalId'
+      - $ref: '../components/common.yaml#/components/parameters/AgentDeviceToken'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/printing.yaml#/components/schemas/AckPrintJobRequest'
+    responses:
+      '200':
+        description: 'The job after the report.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/printing.yaml#/components/schemas/PrintJob'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+      '422':
+        $ref: '../components/common.yaml#/components/responses/ValidationFailed'
+
+/print-agent/jobs:
+  get:
+    tags: [printing]
+    operationId: listAgentPrintJobs
+    summary: 'Agent: jobs waiting to be printed'
+    description: >-
+      The QUEUED and SENT jobs of the agent's own terminal, oldest first, with their documents (ADR-009). The agent calls
+      it after every (re)connect so nothing queued while it was away is lost; the agent skips ids it already printed.
+    security: []
+    x-permission: PUBLIC
+    x-device-auth: true
+    x-requirements: [P1-BILL-05]
+    parameters:
+      - $ref: '../components/common.yaml#/components/parameters/AgentTerminalId'
+      - $ref: '../components/common.yaml#/components/parameters/AgentDeviceToken'
+    responses:
+      '200':
+        description: 'Waiting jobs.'
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '../components/printing.yaml#/components/schemas/PrintJob'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'

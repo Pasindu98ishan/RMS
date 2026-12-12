@@ -18,7 +18,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
 /** QA Q26: in the default profile the test helpers do not exist (404) and the clock is the system clock. */
-@SpringBootTest(properties = {"rms.bootstrap.owner-username=", "rms.security.bcrypt-strength=4", "rms.menu.reset-scheduler-enabled=false"})
+@SpringBootTest(properties = {"rms.bootstrap.owner-username=", "rms.security.bcrypt-strength=4", "rms.menu.reset-scheduler-enabled=false", "rms.kitchen.monitor-enabled=false", "rms.printing.monitor-enabled=false"})
 @AutoConfigureMockMvc
 class TestSupportAbsentIT {
 

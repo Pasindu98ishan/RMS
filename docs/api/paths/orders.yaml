@@ -1,0 +1,760 @@
+# Paths: orders (M1.2, docs/requirements/m1.2-scope.md §6). Every operation needs a terminal session
+# (x-terminal: REQUIRED, ADR-008, §3.1): the order stores the terminal and its ordering point.
+# send and split declare orderId on the operation itself: with $ref parameters at both the path and the operation
+# level, openapi-generator 7.10 dropped the path-level orderId from the generated method.
+# Orders are never deleted. Every change returns the whole Order (totals are recalculated by the server) and
+# takes the order's `version` (409 VERSION_CONFLICT when stale, §3.15). Illegal moves of the state machine are
+# 409 ILLEGAL_STATUS_TRANSITION with a plain-English `detail` (P1-ORD-09).
+# Change log (breaking changes are listed here with the date):
+# - 2026-11-25 v0.4.0 added for M1.2. Not breaking.
+# - 2026-11-30 v0.5.0 (M1.3): Order and OrderSummary gain the required `kitchenReady`; Kot gains `resent`; listOrders gains
+#   the `kitchenReady` filter. Additive for readers; a client that builds an Order itself (mocks) must add the field.
+# - 2026-12-09 v0.6.0 BREAKING (owner change requests CR-1 and CR-3, m1.3-scope.md section 9):
+#   * TakeawayDetailsInput loses `tokenNo` (the server assigns the token on create) and `takeawayName` is optional:
+#     a TAKEAWAY order without `takeaway` is no longer 422. A client still sending `tokenNo` is not refused: the
+#     unknown property is ignored (fail-on-unknown-properties is off) and the server's token is kept.
+#   * OrderLine: `kitchenStationId` is optional (absent on a counter item) and the required `counterItem` is new.
+#     CustomItemInput: `kitchenStationId` optional, new `counterItem`.
+#   * Counter lines make no KOT. kitchenReady and the status after sendOrderToKitchen follow the rules there.
+/orders:
+  get:
+    tags: [orders]
+    operationId: listOrders
+    summary: 'List orders'
+    description: >-
+      Newest first. Without `status`: every live order (not CLOSED, HANDED_OVER, SETTLED, CHARGED_TO_ACCOUNT,
+      MERGED or VOID), whatever its business day, so an order still open from yesterday stays on the POS. With
+      `status`: orders of the current business day in those statuses. `held=true&terminalId=` gives a terminal's
+      held orders (P1-ORD-07).
+    x-permission: ORDER_VIEW
+    x-terminal: REQUIRED
+    x-requirements: [P1-ORD-07, P1-DIN-04]
+    parameters:
+      - name: status
+        in: query
+        required: false
+        description: One or more statuses (repeat the parameter).
+        style: form
+        explode: true
+        schema:
+          type: array
+          items:
+            $ref: '../components/orders.yaml#/components/schemas/OrderStatus'
+      - name: orderType
+        in: query
+        required: false
+        schema:
+          $ref: '../components/orders.yaml#/components/schemas/OrderType'
+      - name: held
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: tableId
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - name: terminalId
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - name: kitchenReady
+        in: query
+        required: false
+        description: >-
+          true = orders whose food is ready to be handed over (P1-KDS-03, the POS Ready list); false = the others.
+        schema:
+          type: boolean
+      - $ref: '../components/common.yaml#/components/parameters/Page'
+      - $ref: '../components/common.yaml#/components/parameters/Size'
+    responses:
+      '200':
+        description: 'A page of orders.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/orders.yaml#/components/schemas/OrderSummaryPage'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+  post:
+    tags: [orders]
+    operationId: createOrder
+    summary: 'Create an order'
+    description: >-
+      Opens an empty order (status OPEN) at the caller's terminal and ordering point. The first order after the
+      day start time opens the business day (§3.2); the order number comes from the day's counter (gap-free).
+      TAKEAWAY, DELIVERY and CREDIT orders also need ORDER_CREATE_NON_DINE_IN (403 otherwise, Q-M12-1).
+      Service charge rate is copied from the order type's rule. A TAKEAWAY order, or a CREDIT order served TAKEAWAY,
+      gets the next token number of the business day (`takeaway.tokenNo`: 1, 2, 3 ..., gap-free, CR-1); the name is
+      optional. 409 TABLE_OCCUPIED, 409 CUSTOMER_BLOCKED, 422 for missing type-specific fields. Status history row
+      written.
+    x-permission: ORDER_CREATE
+    x-terminal: REQUIRED
+    x-idempotent: true
+    x-requirements: [P1-ORD-01, P1-ORD-02, P1-ORD-06, P1-ORD-10, P1-DIN-01, P1-TKW-01, P1-DEL-01, P1-CRD-01, P1-MENU-04]
+    parameters:
+      - $ref: '../components/common.yaml#/components/parameters/IdempotencyKey'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/orders.yaml#/components/schemas/CreateOrderRequest'
+    responses:
+      '201':
+        description: 'Order created (or the original response for a repeated Idempotency-Key).'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/orders.yaml#/components/schemas/Order'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '409':
+        $ref: '../components/common.yaml#/components/responses/Conflict'
+      '422':
+        $ref: '../components/common.yaml#/components/responses/ValidationFailed'
+
+/orders/{orderId}:
+  parameters:
+    - $ref: '../components/common.yaml#/components/parameters/OrderId'
+  get:
+    tags: [orders]
+    operationId: getOrder
+    summary: 'Get an order'
+    description: The full order with lines, KOTs, totals and the actions the caller may take now.
+    x-permission: ORDER_VIEW
+    x-terminal: REQUIRED
+    x-requirements: [P1-ORD-09]
+    responses:
+      '200':
+        description: 'The order.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/orders.yaml#/components/schemas/Order'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+  put:
+    tags: [orders]
+    operationId: updateOrder
+    summary: 'Update the order header'
+    description: >-
+      Guests and waiter (dine-in), customer, takeaway name (the token never changes), delivery address and area (the fee is
+      re-copied from the area). Allowed while `allowedActions` has UPDATE_ORDER (an editable, not held order).
+      A CREDIT order needs an ACTIVE customer (409 CUSTOMER_BLOCKED). Audit-logged with before/after.
+    x-permission: ORDER_CREATE
+    x-terminal: REQUIRED
+    x-requirements: [P1-DIN-01, P1-TKW-01, P1-DEL-01, P1-CRD-01, P1-ORD-08]
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/orders.yaml#/components/schemas/UpdateOrderRequest'
+    responses:
+      '200':
+        description: 'Order updated.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/orders.yaml#/components/schemas/Order'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+      '409':
+        $ref: '../components/common.yaml#/components/responses/Conflict'
+      '422':
+        $ref: '../components/common.yaml#/components/responses/ValidationFailed'
+
+/orders/{orderId}/lines:
+  parameters:
+    - $ref: '../components/common.yaml#/components/parameters/OrderId'
+  post:
+    tags: [orders]
+    operationId: addOrderLine
+    summary: 'Add a line'
+    description: >-
+      Adds a menu item or a custom item (custom items also need ORDER_CUSTOM_ITEM, 403 otherwise) as a PENDING
+      line. Not allowed on a MERGED or final order. See AddOrderLineRequest for the 409 / 422 rules.
+    x-permission: ORDER_CREATE
+    x-terminal: REQUIRED
+    x-requirements: [P1-ORD-03, P1-ORD-04, P1-ORD-05, P1-MENU-04, P1-MENU-06]
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/orders.yaml#/components/schemas/AddOrderLineRequest'
+    responses:
+      '200':
+        description: 'Line added; the whole order is returned.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/orders.yaml#/components/schemas/Order'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+      '409':
+        $ref: '../components/common.yaml#/components/responses/Conflict'
+      '422':
+        $ref: '../components/common.yaml#/components/responses/ValidationFailed'
+
+/orders/{orderId}/lines/{lineId}:
+  parameters:
+    - $ref: '../components/common.yaml#/components/parameters/OrderId'
+    - $ref: '../components/common.yaml#/components/parameters/OrderLineId'
+  put:
+    tags: [orders]
+    operationId: updateOrderLine
+    summary: 'Change a pending line'
+    description: Quantity, modifiers and note of a PENDING line. 409 LINE_NOT_EDITABLE for a sent or cancelled line.
+    x-permission: ORDER_CREATE
+    x-terminal: REQUIRED
+    x-requirements: [P1-ORD-04]
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/orders.yaml#/components/schemas/UpdateOrderLineRequest'
+    responses:
+      '200':
+        description: 'Line changed; the whole order is returned.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/orders.yaml#/components/schemas/Order'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+      '409':
+        $ref: '../components/common.yaml#/components/responses/Conflict'
+      '422':
+        $ref: '../components/common.yaml#/components/responses/ValidationFailed'
+  delete:
+    tags: [orders]
+    operationId: removeOrderLine
+    summary: 'Remove a pending line'
+    description: >-
+      Cancels a PENDING line before it reaches the kitchen: no approval, audit-logged (P1-CAN-01). The line stays
+      on the order as CANCELLED. 409 LINE_NOT_EDITABLE for a sent line (cancelling sent lines is M1.4).
+    x-permission: LINE_CANCEL_BEFORE_KOT
+    x-terminal: REQUIRED
+    x-requirements: [P1-CAN-01, P1-ORD-04, P1-AUD-01]
+    parameters:
+      - name: version
+        in: query
+        required: true
+        description: Order version from the last GET.
+        schema:
+          type: integer
+    responses:
+      '200':
+        description: 'Line cancelled; the whole order is returned.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/orders.yaml#/components/schemas/Order'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+      '409':
+        $ref: '../components/common.yaml#/components/responses/Conflict'
+
+/orders/{orderId}/price-list:
+  parameters:
+    - $ref: '../components/common.yaml#/components/parameters/OrderId'
+  post:
+    tags: [orders]
+    operationId: changeOrderPriceList
+    summary: 'Change the price list'
+    description: >-
+      Switches between LOCAL and FOREIGN and re-prices every non-cancelled line (§3.11). After any line is sent it
+      needs a PIN approval by a user holding ORDER_PRICE_LIST_CHANGE_SENT. 422 when an item has no foreign
+      price. Audit-logged with before/after and the approver.
+    x-permission: ORDER_CREATE
+    x-terminal: REQUIRED
+    x-approval: MANAGER
+    x-approval-permission: ORDER_PRICE_LIST_CHANGE_SENT
+    x-requirements: [P1-MENU-04, P1-AUD-01]
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/orders.yaml#/components/schemas/ChangePriceListRequest'
+    responses:
+      '200':
+        description: 'Price list changed; the whole order is returned.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/orders.yaml#/components/schemas/Order'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+      '409':
+        $ref: '../components/common.yaml#/components/responses/Conflict'
+      '422':
+        $ref: '../components/common.yaml#/components/responses/ValidationFailed'
+      '423':
+        $ref: '../components/common.yaml#/components/responses/Locked'
+
+/orders/{orderId}/send:
+  post:
+    tags: [orders]
+    operationId: sendOrderToKitchen
+    summary: 'Send to the kitchen'
+    description: >-
+      Creates one KOT per kitchen station for the PENDING lines and marks them SENT; a later send makes new KOTs
+      for the new lines only (P1-DIN-03, P1-KOT-01). Counter lines (`counterItem`, CR-3) are marked SENT too but make
+      no KOT; the cashier hands them over. The order moves to SENT_TO_KITCHEN when the send made a KOT. When nothing
+      of the order ever went to a kitchen (only counter lines, no KOT), a dine-in order becomes SERVED and a
+      takeaway / delivery order READY (ASSIGNED when a rider is already set), and no ORDER_READY is raised (nothing
+      came from a kitchen). A send of only counter lines to an order that already has KOTs leaves its status as it
+      is. 409 when there are no
+      pending lines, when the order is held (ORDER_HELD: every action but recall), or for a TAKEAWAY order before payment
+      (ILLEGAL_STATUS_TRANSITION, §3.6).
+    x-permission: ORDER_CREATE
+    x-terminal: REQUIRED
+    x-idempotent: true
+    x-requirements: [P1-DIN-02, P1-DIN-03, P1-TKW-02, P1-KOT-01, P1-ORD-09]
+    parameters:
+      - $ref: '../components/common.yaml#/components/parameters/OrderId'
+      - $ref: '../components/common.yaml#/components/parameters/IdempotencyKey'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/orders.yaml#/components/schemas/OrderVersionRequest'
+    responses:
+      '200':
+        description: 'Sent; the order is returned with its new KOTs.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/orders.yaml#/components/schemas/Order'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+      '409':
+        $ref: '../components/common.yaml#/components/responses/Conflict'
+      '422':
+        $ref: '../components/common.yaml#/components/responses/ValidationFailed'
+
+/orders/{orderId}/served:
+  parameters:
+    - $ref: '../components/common.yaml#/components/parameters/OrderId'
+  post:
+    tags: [orders]
+    operationId: markOrderServed
+    summary: 'Mark a dine-in order served'
+    description: SENT_TO_KITCHEN → SERVED for dine-in orders (§3.5). Adding and sending more lines moves it back.
+    x-permission: ORDER_CREATE
+    x-terminal: REQUIRED
+    x-requirements: [P1-ORD-09]
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/orders.yaml#/components/schemas/OrderVersionRequest'
+    responses:
+      '200':
+        description: 'Order served.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/orders.yaml#/components/schemas/Order'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+      '409':
+        $ref: '../components/common.yaml#/components/responses/Conflict'
+      '422':
+        $ref: '../components/common.yaml#/components/responses/ValidationFailed'
+
+/orders/{orderId}/hold:
+  parameters:
+    - $ref: '../components/common.yaml#/components/parameters/OrderId'
+  post:
+    tags: [orders]
+    operationId: holdOrder
+    summary: 'Hold an order'
+    description: Parks an OPEN order with no sent lines (§3.13). 409 when it has sent lines or is already held.
+    x-permission: ORDER_CREATE
+    x-terminal: REQUIRED
+    x-requirements: [P1-ORD-07]
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/orders.yaml#/components/schemas/OrderVersionRequest'
+    responses:
+      '200':
+        description: 'Order held.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/orders.yaml#/components/schemas/Order'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+      '409':
+        $ref: '../components/common.yaml#/components/responses/Conflict'
+      '422':
+        $ref: '../components/common.yaml#/components/responses/ValidationFailed'
+
+/orders/{orderId}/recall:
+  parameters:
+    - $ref: '../components/common.yaml#/components/parameters/OrderId'
+  post:
+    tags: [orders]
+    operationId: recallOrder
+    summary: 'Recall a held order'
+    description: Un-holds the order so it can be edited and sent; any terminal may recall (§3.13). 409 when not held.
+    x-permission: ORDER_CREATE
+    x-terminal: REQUIRED
+    x-requirements: [P1-ORD-07]
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/orders.yaml#/components/schemas/OrderVersionRequest'
+    responses:
+      '200':
+        description: 'Order recalled.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/orders.yaml#/components/schemas/Order'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+      '409':
+        $ref: '../components/common.yaml#/components/responses/Conflict'
+      '422':
+        $ref: '../components/common.yaml#/components/responses/ValidationFailed'
+
+/orders/{orderId}/move:
+  parameters:
+    - $ref: '../components/common.yaml#/components/parameters/OrderId'
+  post:
+    tags: [orders]
+    operationId: moveOrderTable
+    summary: 'Move to another table'
+    description: >-
+      Moves an open dine-in order to a FREE table (409 TABLE_OCCUPIED otherwise). Audit-logged with before/after.
+    x-permission: ORDER_TABLE_OPS
+    x-terminal: REQUIRED
+    x-requirements: [P1-DIN-05, P1-AUD-01]
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/orders.yaml#/components/schemas/MoveOrderTableRequest'
+    responses:
+      '200':
+        description: 'Order moved.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/orders.yaml#/components/schemas/Order'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+      '409':
+        $ref: '../components/common.yaml#/components/responses/Conflict'
+      '422':
+        $ref: '../components/common.yaml#/components/responses/ValidationFailed'
+
+/orders/{orderId}/merge:
+  parameters:
+    - $ref: '../components/common.yaml#/components/parameters/OrderId'
+  post:
+    tags: [orders]
+    operationId: mergeOrders
+    summary: 'Merge into another order'
+    description: >-
+      Moves this order's lines onto the target order and marks this one MERGED (its table is freed). KOTs stay
+      with this order for history. Totals of the target are recalculated. Both orders must be editable dine-in
+      orders of the same order type (a CREDIT order merges only into a CREDIT order of the same customer); 409
+      ILLEGAL_STATUS_TRANSITION otherwise. Audit-logged with before/after.
+    x-permission: ORDER_TABLE_OPS
+    x-terminal: REQUIRED
+    x-requirements: [P1-DIN-05, P1-AUD-01]
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/orders.yaml#/components/schemas/MergeOrdersRequest'
+    responses:
+      '200':
+        description: 'Merged; the target order is returned.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/orders.yaml#/components/schemas/Order'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+      '409':
+        $ref: '../components/common.yaml#/components/responses/Conflict'
+      '422':
+        $ref: '../components/common.yaml#/components/responses/ValidationFailed'
+
+/orders/{orderId}/split:
+  post:
+    tags: [orders]
+    operationId: splitOrder
+    summary: 'Split lines into a new order'
+    description: >-
+      Creates a new dine-in order (same table or a FREE one) and moves the chosen lines to it. Both orders'
+      totals are recalculated (sum before = sum after); KOT history stays with this order. Audit-logged.
+    x-permission: ORDER_TABLE_OPS
+    x-terminal: REQUIRED
+    x-idempotent: true
+    x-requirements: [P1-DIN-05, P1-AUD-01]
+    parameters:
+      - $ref: '../components/common.yaml#/components/parameters/OrderId'
+      - $ref: '../components/common.yaml#/components/parameters/IdempotencyKey'
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/orders.yaml#/components/schemas/SplitOrderRequest'
+    responses:
+      '201':
+        description: 'Split done; both orders are returned.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/orders.yaml#/components/schemas/SplitOrderResult'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+      '409':
+        $ref: '../components/common.yaml#/components/responses/Conflict'
+      '422':
+        $ref: '../components/common.yaml#/components/responses/ValidationFailed'
+
+/orders/{orderId}/rider:
+  parameters:
+    - $ref: '../components/common.yaml#/components/parameters/OrderId'
+  post:
+    tags: [orders]
+    operationId: assignRider
+    summary: 'Assign a rider'
+    description: >-
+      Sets the rider of a delivery order (§3.7). The status becomes ASSIGNED only once the food is READY.
+      Audit-logged.
+    x-permission: DELIVERY_MANAGE
+    x-terminal: REQUIRED
+    x-requirements: [P1-DEL-02, P1-DEL-03]
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/orders.yaml#/components/schemas/AssignRiderRequest'
+    responses:
+      '200':
+        description: 'Rider assigned.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/orders.yaml#/components/schemas/Order'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+      '409':
+        $ref: '../components/common.yaml#/components/responses/Conflict'
+      '422':
+        $ref: '../components/common.yaml#/components/responses/ValidationFailed'
+
+/orders/{orderId}/picked-up:
+  parameters:
+    - $ref: '../components/common.yaml#/components/parameters/OrderId'
+  post:
+    tags: [orders]
+    operationId: markOrderPickedUp
+    summary: 'Mark picked up by the rider'
+    description: READY or ASSIGNED, with a rider → PICKED_UP (§3.7).
+    x-permission: DELIVERY_MANAGE
+    x-terminal: REQUIRED
+    x-requirements: [P1-DEL-03]
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/orders.yaml#/components/schemas/OrderVersionRequest'
+    responses:
+      '200':
+        description: 'Order picked up.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/orders.yaml#/components/schemas/Order'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+      '409':
+        $ref: '../components/common.yaml#/components/responses/Conflict'
+      '422':
+        $ref: '../components/common.yaml#/components/responses/ValidationFailed'
+
+/orders/{orderId}/delivered:
+  parameters:
+    - $ref: '../components/common.yaml#/components/parameters/OrderId'
+  post:
+    tags: [orders]
+    operationId: markOrderDelivered
+    summary: 'Mark delivered'
+    description: PICKED_UP → DELIVERED. Cash settlement with the rider is M1.4.
+    x-permission: DELIVERY_MANAGE
+    x-terminal: REQUIRED
+    x-requirements: [P1-DEL-03]
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/orders.yaml#/components/schemas/OrderVersionRequest'
+    responses:
+      '200':
+        description: 'Order delivered.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/orders.yaml#/components/schemas/Order'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+      '409':
+        $ref: '../components/common.yaml#/components/responses/Conflict'
+      '422':
+        $ref: '../components/common.yaml#/components/responses/ValidationFailed'
+
+/tables/status:
+  get:
+    tags: [orders]
+    operationId: getTableStatuses
+    summary: 'Live table status'
+    description: >-
+      Every active table with its derived status and open dine-in orders, for the POS floor plan (P1-DIN-04).
+      Kept fresh by TABLE_STATUS_CHANGED on /topic/pos.orders.
+    x-permission: ORDER_VIEW
+    x-terminal: REQUIRED
+    x-requirements: [P1-DIN-04]
+    responses:
+      '200':
+        description: 'Table statuses.'
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '../components/orders.yaml#/components/schemas/TableStatusEntry'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'

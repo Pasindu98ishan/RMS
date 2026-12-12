@@ -107,4 +107,17 @@ describe('PinPrompt', () => {
     expect(w.emitted('submit')).toBeUndefined()
     w.unmount()
   })
+
+  it('P1-ORD-08 after a failed attempt the server message is shown, not the local "PIN is 4 to 6 digits" for the cleared field', async () => {
+    const w = mountPrompt()
+    await flushPromises()
+    await type('pin-approver', 'manager1')
+    await type('pin-input', '1357')
+    await click('pin-submit')
+    await w.setProps({ error: 'Wrong approver or PIN.' })
+    await flushPromises()
+    expect(q<HTMLInputElement>('pin-input')!.value).toBe('')
+    expect(q('pin-error')!.textContent).toBe('Wrong approver or PIN.')
+    w.unmount()
+  })
 })

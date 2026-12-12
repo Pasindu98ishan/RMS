@@ -25,3 +25,13 @@ export function findAuditMutations(
 export function operationsForRequirement(operations: OperationInfo[], requirementId: string): OperationInfo[] {
   return operations.filter((op) => op.requirements.includes(requirementId));
 }
+
+/**
+ * Contract problems already filed as bugs (docs/qa/phase-1/bugs.md). Excluded from the general "zero contract errors"
+ * checks so a new problem still fails them; each one is asserted by its own `test.fail` test until it is fixed.
+ * Empty since BUG-1-010 was verified fixed (2026-11-29).
+ */
+export const KNOWN_CONTRACT_BUGS: ReadonlyArray<{ bug: string; code: string; operation: string }> = [];
+
+export const isKnownContractBug = (p: { code: string; operation: string }): boolean =>
+  KNOWN_CONTRACT_BUGS.some((k) => k.code === p.code && k.operation === p.operation);

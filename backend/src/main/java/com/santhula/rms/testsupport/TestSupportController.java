@@ -2,6 +2,8 @@ package com.santhula.rms.testsupport;
 
 import com.santhula.rms.auth.service.BootstrapOwner;
 import com.santhula.rms.auth.service.RegistrationRateLimiter;
+import com.santhula.rms.kitchen.service.StationMonitorService;
+import com.santhula.rms.printing.service.PrintQueueService;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -28,26 +30,45 @@ public class TestSupportController {
     private final DatabaseReset databaseReset;
     private final BootstrapOwner bootstrapOwner;
     private final RegistrationRateLimiter rateLimiter;
+    private final StationMonitorService stationMonitor;
+    private final PrintQueueService printQueue;
 
     public TestSupportController(MutableClock clock, DatabaseReset databaseReset, BootstrapOwner bootstrapOwner,
-                                 RegistrationRateLimiter rateLimiter) {
+                                 RegistrationRateLimiter rateLimiter, StationMonitorService stationMonitor, PrintQueueService printQueue) {
+        this.stationMonitor = stationMonitor;
+        this.printQueue = printQueue;
         this.clock = clock;
         this.databaseReset = databaseReset;
         this.bootstrapOwner = bootstrapOwner;
         this.rateLimiter = rateLimiter;
     }
 
-    public record AdvanceClockRequest(long minutes) {
+    /** Either field or both (they add up); a missing one counts as 0. */
+    public record AdvanceClockRequest(Long minutes, Long seconds) {
     }
 
-    /** Moves the server clock forward, e.g. {"minutes": 16} to pass the 15-minute account lock. */
+    /**
+     * Moves the server clock forward: {"minutes": 16} to pass the 15-minute account lock, {"seconds": 31} for the 30 s
+     * kitchen offline rule, the 10 s undo window or the 60 s stuck print job (M1.3), or both.
+     */
     @PostMapping("/clock/advance")
     public ResponseEntity<Map<String, Object>> advance(@RequestBody AdvanceClockRequest req) {
-        if (req.minutes() < 0) {
-            return ResponseEntity.badRequest().body(Map.of("detail", "minutes must be >= 0"));
+        long minutes = req.minutes() == null ? 0 : req.minutes();
+        long seconds = req.seconds() == null ? 0 : req.seconds();
+        if (minutes < 0 || seconds < 0) {
+            return ResponseEntity.badRequest().body(Map.of("detail", "minutes and seconds must be >= 0"));
         }
-        clock.advance(Duration.ofMinutes(req.minutes()));
+        clock.advance(Duration.ofMinutes(minutes).plusSeconds(seconds));
         return ResponseEntity.ok(now());
+    }
+
+    /**
+     * Runs the time-based checks now instead of waiting for their schedulers (5 s / 10 s): the kitchen station offline
+     * check and the stuck print job check. Returns how many stations went offline and how many jobs failed.
+     */
+    @PostMapping("/monitors/run")
+    public ResponseEntity<Map<String, Object>> runMonitors() {
+        return ResponseEntity.ok(Map.of("stationsOffline", stationMonitor.checkOffline(), "printJobsFailed", printQueue.failStuck()));
     }
 
     /** Back to real time. */
@@ -73,6 +94,7 @@ public class TestSupportController {
 
     private Map<String, Object> now() {
         Instant now = clock.instant();
-        return Map.of("now", OffsetDateTime.ofInstant(now, ZoneOffset.UTC).toString(), "offsetMinutes", clock.offset().toMinutes());
+        return Map.of("now", OffsetDateTime.ofInstant(now, ZoneOffset.UTC).toString(), "offsetMinutes", clock.offset().toMinutes(),
+                "offsetSeconds", clock.offset().toSeconds());
     }
 }

@@ -48,8 +48,9 @@ export const gatekeeper = mswHttp.all(`${API_BASE}/*`, ({ request }) => {
   const user = db.users.find((u) => u.id === session.userId)
   if (!user || !user.active)
     return problem(401, 'UNAUTHENTICATED', 'Your session has ended. Please log in again.')
-  if (op.permission !== 'AUTHENTICATED' && op.permission !== 'PUBLIC') {
-    if (!session.permissions.includes(op.permission)) {
+  // x-permission is "any of" a list (contract 0.5.0); AUTHENTICATED / PUBLIC need no code.
+  if (!op.permission.includes('AUTHENTICATED') && !op.permission.includes('PUBLIC')) {
+    if (!op.permission.some((p) => session.permissions.includes(p))) {
       return problem(403, 'FORBIDDEN', 'You do not have permission to do this.')
     }
   }

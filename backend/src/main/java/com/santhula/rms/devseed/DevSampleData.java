@@ -20,6 +20,12 @@ final class DevSampleData {
     record StationSample(int number, String defaultName, String name, int targetPrepMinutes) {
     }
 
+    record RiderSample(String name, String phone) {
+    }
+
+    record CustomerSample(String name, String phone, String address, String company, String creditStatus) {
+    }
+
     record AreaSample(String name, String fee) {
     }
 
@@ -108,8 +114,8 @@ final class DevSampleData {
         add(rows, row, "BV-TEA", "Ceylon tea", "Beverages", 3, "200.00", "300.00");
         add(rows, row, "BV-COF", "Coffee", "Beverages", 3, "300.00", "450.00");
         add(rows, row, "BV-KOT", "King coconut", "Beverages", 3, "280.00", "400.00");
-        add(rows, row, "BV-SDA", "Soft drink", "Beverages", 3, "250.00", null);
-        add(rows, row, "BV-WTR", "Bottled water", "Beverages", 3, "150.00", null);
+        add(rows, row, "BV-SDA", "Soft drink", "Beverages", COUNTER, "250.00", null);      // counter items (CR-3)
+        add(rows, row, "BV-WTR", "Bottled water", "Beverages", COUNTER, "150.00", null);
         add(rows, row, "DS-WTL", "Watalappan", "Desserts", 3, "350.00", "500.00");
         add(rows, row, "DS-ICE", "Ice cream (2 scoops)", "Desserts", 3, "400.00", "550.00");
         add(rows, row, "DS-FRT", "Fruit salad", "Desserts", 3, "450.00", null);
@@ -137,6 +143,22 @@ final class DevSampleData {
         return rows;
     }
 
+    /** M1.2: three riders for delivery orders (P1-DEL-02). */
+    static List<RiderSample> riders() {
+        return List.of(new RiderSample("Ruwan", "0711000001"), new RiderSample("Saman", "0711000002"),
+                new RiderSample("Chathura", "0711000003"));
+    }
+
+    /** M1.2: five customers for delivery and credit orders, one of them BLOCKED (P1-CRD-01). */
+    static List<CustomerSample> customers() {
+        return List.of(
+                new CustomerSample("Nimali Silva", "0771000001", "12 Temple Road, Netolpitiya", null, "ACTIVE"),
+                new CustomerSample("Kasun Perera", "0771000002", "45 Lake View, Netolpitiya", null, "ACTIVE"),
+                new CustomerSample("Dilani Fernando", "0771000003", "8 Hill Street, Tangalle", "Fernando Traders", "ACTIVE"),
+                new CustomerSample("Ajith Kumara", "0771000004", "3 Station Road, Beliatta", "Hotel Supplies Ltd", "ACTIVE"),
+                new CustomerSample("Sunil Jayasinghe", "0771000005", "77 Main Street, Netolpitiya", null, "BLOCKED"));
+    }
+
     static List<AreaSample> deliveryAreas() {
         return List.of(new AreaSample("Netolpitiya", "150.00"), new AreaSample("Nearby", "300.00"), new AreaSample("Far", "500.00"));
     }
@@ -147,9 +169,16 @@ final class DevSampleData {
         int next = 2;
     }
 
+    /** Station value of a counter item (CR-3): no kitchen, like a C in the import file. */
+    static final int COUNTER = 0;
+
+    /** Seeded items that are counter items, with the station they had before CR-3 (still in older dev databases). */
+    static final java.util.Map<String, Integer> COUNTER_ITEMS_FORMER_STATION = java.util.Map.of("BV-SDA", 3, "BV-WTR", 3);
+
     private static void add(List<ItemRow> rows, Counter row, String code, String name, String category, int station, String local,
                             String foreign, String... groups) {
-        rows.add(new ItemRow(row.next++, code, name, category, station, money(local), foreign == null ? null : money(foreign),
+        rows.add(new ItemRow(row.next++, code, name, category, station == COUNTER ? null : station, station == COUNTER, money(local),
+                foreign == null ? null : money(foreign),
                 Arrays.asList(groups), true));
     }
 

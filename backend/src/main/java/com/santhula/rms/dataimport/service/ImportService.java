@@ -81,8 +81,10 @@ public class ImportService {
             case MENU_ITEMS -> {
                 List<ItemRow> rows = parse(file, index, errors, p -> {
                     String code = p.text("code", true);
+                    // station: a number (1 to 3), or C for a counter item that goes to no kitchen (CR-3)
+                    boolean counter = "C".equalsIgnoreCase(p.text("station", false));
                     return new ItemRow(p.row, code == null ? null : code.toUpperCase(Locale.ROOT), p.text("name", true), p.text("category", true),
-                            p.integer("station", true), p.money("local_price", true, false), p.money("foreign_price", false, false),
+                            counter ? null : p.integer("station", true), counter, p.money("local_price", true, false), p.money("foreign_price", false, false),
                             groupNames(p.text("modifier_groups", false)), p.yesNo("active", false));
                 });
                 errors.addAll(menuImport.validateItems(rows));

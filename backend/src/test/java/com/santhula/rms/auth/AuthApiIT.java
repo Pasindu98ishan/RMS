@@ -36,7 +36,7 @@ class AuthApiIT extends IntegrationTestBase {
                 .andExpect(jsonPath("$.user.username").value(OWNER))
                 .andExpect(jsonPath("$.user.pinSet").value(true))
                 .andExpect(jsonPath("$.permissions", Matchers.hasItems("USER_MANAGE", "AUDIT_VIEW", "BILL_VOID")))
-                .andExpect(jsonPath("$.permissions.length()").value(38))
+                .andExpect(jsonPath("$.permissions.length()").value(39))
                 .andExpect(jsonPath("$.terminal.id").value(admin.id().toString()))
                 .andExpect(jsonPath("$.terminal.type").value("ADMIN"))
                 .andExpect(jsonPath("$.idleTimeoutMinutes").value(30));

@@ -73,7 +73,11 @@ watch(
 watch(
   () => props.error,
   (err) => {
-    if (err) pin.value = ''
+    if (err) {
+      pin.value = ''
+      // Show what the server said, not "PIN is 4 to 6 digits" for the field we just cleared.
+      touched.value = false
+    }
   },
 )
 

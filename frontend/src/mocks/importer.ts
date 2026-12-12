@@ -409,13 +409,15 @@ export function runImport(type: ImportType, text: string, dryRun: boolean, state
           catName ? `unknown category '${catName}' (import categories first)` : 'is required',
         )
       const stationNo = cell(r, 'station')
-      const station = state.stations.find((s) => String(s.number) === stationNo)
-      if (!station)
+      // CR-3: "C" = counter item (no kitchen).
+      const counter = stationNo.toUpperCase() === 'C'
+      const station = counter ? undefined : state.stations.find((s) => String(s.number) === stationNo)
+      if (!station && !counter)
         ctx.err(
           row,
           'station',
           stationNo,
-          stationNo ? `unknown station '${stationNo}' (use 1, 2 or 3)` : 'is required',
+          stationNo ? `unknown station '${stationNo}' (use 1, 2, 3 or C for counter)` : 'is required',
         )
       const local = money(ctx, row, 'local_price', cell(r, 'local_price'))
       const foreign = money(ctx, row, 'foreign_price', cell(r, 'foreign_price'), true)
@@ -437,7 +439,7 @@ export function runImport(type: ImportType, text: string, dryRun: boolean, state
         !/^[A-Z0-9-]{1,20}$/.test(code) ||
         !name ||
         !category ||
-        !station ||
+        (!station && !counter) ||
         local === undefined ||
         local === null ||
         foreign === undefined ||
@@ -455,7 +457,8 @@ export function runImport(type: ImportType, text: string, dryRun: boolean, state
             code,
             name,
             categoryId: category.id,
-            stationId: station.id,
+            ...(station ? { stationId: station.id } : {}),
+            counterItem: counter,
             localPrice: local,
             ...(foreign ? { foreignPrice: foreign } : {}),
             active,
@@ -470,7 +473,8 @@ export function runImport(type: ImportType, text: string, dryRun: boolean, state
         const same =
           existing.name === name &&
           existing.categoryId === category.id &&
-          existing.stationId === station.id &&
+          existing.stationId === station?.id &&
+          existing.counterItem === counter &&
           existing.localPrice === local &&
           (existing.foreignPrice ?? null) === foreign &&
           existing.active === active &&
@@ -482,7 +486,7 @@ export function runImport(type: ImportType, text: string, dryRun: boolean, state
             Object.assign(existing, {
               name,
               categoryId: category.id,
-              stationId: station.id,
+              counterItem: counter,
               localPrice: local,
               active,
               groupIds,
@@ -491,6 +495,8 @@ export function runImport(type: ImportType, text: string, dryRun: boolean, state
             })
             if (foreign) existing.foreignPrice = foreign
             else delete existing.foreignPrice
+            if (station) existing.stationId = station.id
+            else delete existing.stationId
           })
         }
       }

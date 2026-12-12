@@ -42,9 +42,12 @@ public class MenuItemService {
     public static final Pattern CODE = Pattern.compile("^[A-Z0-9-]{1,20}$");
     private static final Set<String> SORTABLE = Set.of("code", "name", "localPrice", "updatedAt");
 
-    /** What a client sends to create or replace an item. */
-    public record ItemData(String code, String name, UUID categoryId, UUID stationId, BigDecimal localPrice,
+    /** What a client sends to create or replace an item. {@code counterItem} null = false (CR-3). */
+    public record ItemData(String code, String name, UUID categoryId, Boolean counterItem, UUID stationId, BigDecimal localPrice,
                            BigDecimal foreignPrice, Boolean active, List<UUID> modifierGroupIds) {
+        boolean counter() {
+            return Boolean.TRUE.equals(counterItem);
+        }
     }
 
     public record GroupRef(UUID id, String name) {
@@ -134,7 +137,8 @@ public class MenuItemService {
     @Transactional
     public ItemView create(ItemData d) {
         Resolved r = validate(d, null);
-        MenuItem item = new MenuItem(properties.branchId(), d.code(), d.name().trim(), d.categoryId(), d.stationId(), d.active() == null || d.active());
+        MenuItem item = new MenuItem(properties.branchId(), d.code(), d.name().trim(), d.categoryId(), d.counter() ? null : d.stationId(),
+                d.active() == null || d.active());
         item.setPrices(r.local(), r.foreign());
         item.replaceModifierGroups(r.groupIds());
         items.saveAndFlush(item);
@@ -177,6 +181,81 @@ public class MenuItemService {
         return new AvailabilityRow(item.getId(), item.getCode(), item.getName(), categoryName, available);
     }
 
+    // ------------------------------------------------------------------ for orders (M1.2)
+
+    public record OptionInfo(UUID id, String name, BigDecimal priceDelta) {
+    }
+
+    /** A modifier group attached to an item, with its rules (P1-ORD-04). */
+    public record GroupRule(UUID id, String name, boolean required, int minSelect, int maxSelect, boolean active,
+                            List<OptionInfo> options) {
+    }
+
+    /**
+     * What an order line needs from a menu item. {@code orderable}: active, in an active category and not sold out
+     * (409 ITEM_UNAVAILABLE otherwise, m1.2-scope.md §3.10). Groups in the item's order.
+     */
+    public record OrderItemInfo(UUID id, String code, String name, UUID stationId, boolean counterItem, boolean active, boolean categoryActive,
+                                boolean available, BigDecimal localPrice, BigDecimal foreignPrice, List<GroupRule> groups) {
+        public boolean orderable() {
+            return active && categoryActive && available;
+        }
+    }
+
+    @Transactional(readOnly = true)
+    public java.util.Optional<OrderItemInfo> forOrder(UUID itemId) {
+        return items.findById(itemId).map(i -> orderInfo(i, categories.findById(i.getCategoryId()).map(Category::isActive).orElse(false)));
+    }
+
+    /** Several items at once (re-pricing an order); ids that do not exist are left out. */
+    @Transactional(readOnly = true)
+    public Map<UUID, OrderItemInfo> forOrder(java.util.Collection<UUID> itemIds) {
+        if (itemIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<UUID, Boolean> categoryActive = new HashMap<>();
+        categories.findByBranchId(properties.branchId()).forEach(c -> categoryActive.put(c.getId(), c.isActive()));
+        Map<UUID, OrderItemInfo> result = new HashMap<>();
+        items.findAllById(itemIds).forEach(i -> result.put(i.getId(), orderInfo(i, categoryActive.getOrDefault(i.getCategoryId(), false))));
+        return result;
+    }
+
+    private OrderItemInfo orderInfo(MenuItem i, boolean categoryActive) {
+        Map<UUID, ModifierGroup> byId = new HashMap<>();
+        if (!i.getModifierGroupIds().isEmpty()) {
+            groups.findAllById(i.getModifierGroupIds()).forEach(g -> byId.put(g.getId(), g));
+        }
+        List<GroupRule> rules = i.getModifierGroupIds().stream().filter(byId::containsKey).map(byId::get)
+                .map(g -> new GroupRule(g.getId(), g.getName(), g.isRequired(), g.getMinSelect(), g.getMaxSelect(), g.isActive(),
+                        g.getOptions().stream().map(o -> new OptionInfo(o.getId(), o.getName(), o.getPriceDelta())).toList()))
+                .toList();
+        return new OrderItemInfo(i.getId(), i.getCode(), i.getName(), i.getStationId(), i.isCounterItem(), i.isActive(), categoryActive,
+                i.isAvailable(), i.localPrice(), i.foreignPrice(), rules);
+    }
+
+    /**
+     * Dev seed only (CR-3): makes the item with {@code code} a counter item while it is still a kitchen item of station
+     * {@code seededStationNumber}, so a developer's own change is kept. Audited like an edit. True when it changed.
+     */
+    @Transactional
+    public boolean makeCounterItemIfStill(String code, int seededStationNumber) {
+        MenuItem item = items.findByBranchIdAndCode(properties.branchId(), code).orElse(null);
+        if (item == null || item.isCounterItem()) {
+            return false;
+        }
+        KitchenStation seeded = stations.findByBranchIdOrderByNumber(properties.branchId()).stream()
+                .filter(st -> st.getNumber() == seededStationNumber).findFirst().orElse(null);
+        if (seeded == null || !seeded.getId().equals(item.getStationId())) {
+            return false;
+        }
+        Map<String, Object> before = snapshot(views(List.of(item)).get(0));
+        item.update(item.getCode(), item.getName(), item.getCategoryId(), null, item.isActive());
+        items.saveAndFlush(item);
+        audit.record(AuditRecord.of(AuditAction.UPDATE, "MENU_ITEM", item.getId()).before(before)
+                .after(snapshot(views(List.of(item)).get(0))).reason("Dev seed: counter item").build());
+        return true;
+    }
+
     @Transactional(readOnly = true)
     public boolean codeExists(String code) {
         return items.existsByBranchIdAndCode(properties.branchId(), code);
@@ -198,12 +277,18 @@ public class MenuItemService {
         if (d.categoryId() == null || categories.findById(d.categoryId()).isEmpty()) {
             errors.add(new FieldViolation("categoryId", "Choose an existing category"));
         }
-        KitchenStation station = d.stationId() == null ? null : stations.findById(d.stationId()).orElse(null);
-        boolean unchangedStation = existing != null && d.stationId() != null && d.stationId().equals(existing.getStationId());
-        if (station == null) {
-            errors.add(new FieldViolation("stationId", "Choose the kitchen station that prepares this item"));
-        } else if (!station.isActive() && !unchangedStation) {
-            errors.add(new FieldViolation("stationId", "This kitchen station is switched off"));
+        if (d.counter()) {
+            if (d.stationId() != null) {
+                errors.add(new FieldViolation("stationId", "A counter item has no kitchen station"));
+            }
+        } else {
+            KitchenStation station = d.stationId() == null ? null : stations.findById(d.stationId()).orElse(null);
+            boolean unchangedStation = existing != null && d.stationId() != null && d.stationId().equals(existing.getStationId());
+            if (station == null) {
+                errors.add(new FieldViolation("stationId", "Choose the kitchen station that prepares this item, or make it a counter item"));
+            } else if (!station.isActive() && !unchangedStation) {
+                errors.add(new FieldViolation("stationId", "This kitchen station is switched off"));
+            }
         }
         BigDecimal local = null;
         BigDecimal foreign = null;
@@ -241,7 +326,7 @@ public class MenuItemService {
     }
 
     private static void apply(MenuItem item, ItemData d, Resolved r) {
-        item.update(d.code(), d.name().trim(), d.categoryId(), d.stationId(), d.active() == null ? item.isActive() : d.active());
+        item.update(d.code(), d.name().trim(), d.categoryId(), d.counter() ? null : d.stationId(), d.active() == null ? item.isActive() : d.active());
         item.setPrices(r.local(), r.foreign());
         item.replaceModifierGroups(r.groupIds());
     }
@@ -305,6 +390,7 @@ public class MenuItemService {
         m.put("code", i.getCode());
         m.put("name", i.getName());
         m.put("category", v.categoryName());
+        m.put("counterItem", i.isCounterItem());
         m.put("station", v.stationName());
         m.put("localPrice", plain(i.localPrice()));
         m.put("foreignPrice", plain(i.foreignPrice()));
@@ -321,6 +407,7 @@ public class MenuItemService {
         m.put("code", i.getCode());
         m.put("name", i.getName());
         m.put("category", categoryNames.getOrDefault(i.getCategoryId(), ""));
+        m.put("counterItem", i.isCounterItem());
         m.put("station", stationNames.getOrDefault(i.getStationId(), ""));
         m.put("localPrice", plain(i.localPrice()));
         m.put("foreignPrice", plain(i.foreignPrice()));

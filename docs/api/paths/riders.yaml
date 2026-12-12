@@ -1,0 +1,102 @@
+# Paths: riders (M1.2, docs/requirements/m1.2-scope.md §6, P1-DEL-02). Not x-terminal.
+# listRiders needs ORDER_VIEW (as in the scope note): the POS rider picker and the admin list use it; changing the
+# list needs RIDER_LIST_MANAGE. Updates are PUT (full replacement), like every other update in this contract.
+# Change log (breaking changes are listed here with the date):
+# - 2026-11-28 v0.4.0 added for M1.2. Not breaking.
+/riders:
+  get:
+    tags: [riders]
+    operationId: listRiders
+    summary: 'List riders'
+    description: All riders by name, or only active ones with `active=true` (the rider picker on a delivery order). Not paged.
+    x-permission: ORDER_VIEW
+    x-requirements: [P1-DEL-02, P1-DEL-03]
+    parameters:
+      - name: active
+        in: query
+        required: false
+        schema:
+          type: boolean
+    responses:
+      '200':
+        description: 'Riders.'
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '../components/riders.yaml#/components/schemas/Rider'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+  post:
+    tags: [riders]
+    operationId: createRider
+    summary: 'Add a rider'
+    description: 409 RIDER_PHONE_TAKEN when an active rider has the phone. Writes CREATE (RIDER).
+    x-permission: RIDER_LIST_MANAGE
+    x-requirements: [P1-DEL-02, P1-AUD-01]
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/riders.yaml#/components/schemas/CreateRiderRequest'
+    responses:
+      '201':
+        description: 'Rider added.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/riders.yaml#/components/schemas/Rider'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '409':
+        $ref: '../components/common.yaml#/components/responses/Conflict'
+      '422':
+        $ref: '../components/common.yaml#/components/responses/ValidationFailed'
+
+/riders/{riderId}:
+  parameters:
+    - $ref: '../components/common.yaml#/components/parameters/RiderId'
+  put:
+    tags: [riders]
+    operationId: updateRider
+    summary: 'Update a rider'
+    description: >-
+      Riders are never deleted: set `active` to false. Orders already assigned keep their rider. 409
+      RIDER_PHONE_TAKEN, 409 VERSION_CONFLICT. Writes UPDATE (RIDER) with before/after.
+    x-permission: RIDER_LIST_MANAGE
+    x-requirements: [P1-DEL-02, P1-AUD-01]
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/riders.yaml#/components/schemas/UpdateRiderRequest'
+    responses:
+      '200':
+        description: 'Rider updated.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/riders.yaml#/components/schemas/Rider'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+      '409':
+        $ref: '../components/common.yaml#/components/responses/Conflict'
+      '422':
+        $ref: '../components/common.yaml#/components/responses/ValidationFailed'

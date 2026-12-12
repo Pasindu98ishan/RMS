@@ -35,7 +35,12 @@ Status: Open | Fixed (pending verify) | Verified | Won't fix (reason)
 | BUG-1-006 | User menu button is 44 px high in the POS and kitchen headers (touch targets must be 48 px) | Low | frontend-dev | M1.0 | Verified |
 | BUG-1-007 | Changing the order of an item's modifier groups fails with 409 | Medium | backend-dev | M1.1 | Verified |
 | BUG-1-008 | Import validation is slow and grows faster than linearly (5000-row file ≈ 3 min) | Medium | backend-dev | M1.1 | Verified |
-| BUG-1-009 | Login with the X-Terminal-Id header and an empty body: fieldErrors omit deviceToken | Low | backend-dev | ADR-008 | Open |
+| BUG-1-009 | Login with the X-Terminal-Id header and an empty body: fieldErrors omit deviceToken | Low | backend-dev | ADR-008 | Verified |
+| BUG-1-010 | Contract: changeOrderPriceList has `x-approval: MANAGER` but no `x-approval-permission` | Low | backend-dev | M1.2 | Verified |
+| BUG-1-011 | CREDIT order served TAKEAWAY without a name or token: 409 DUPLICATE (check constraint) although the contract says optional | High | backend-dev | M1.2 | Verified |
+| BUG-1-012 | POS home: with several held orders the held list is covered by the open-orders list; only the first held order can be clicked | Medium | frontend-dev | M1.2 | Verified |
+| BUG-1-013 | Floor plan: table numbers of 7 to 10 characters are wider than the table card and overlap neighbours | Low | frontend-dev | M1.2 | Verified |
+| BUG-1-014 | Kitchen screen: after Undo and a new tap, the next tap re-sends the current status, so the step is lost (intermittent) | Medium | frontend-dev | M1.3 | Verified |
 
 ## Bugs
 
@@ -151,5 +156,71 @@ Expected: 422 VALIDATION_FAILED with fieldErrors for `username`, `password` and 
 Actual: 422 with fieldErrors for `username` and `password` only. The header-without-deviceToken rule seems to run only after the bean validation passes: with a username and password the 422 does name `deviceToken` (P1-AUTH-04-T43 passes).
 Impact: low; the user corrects the visible fields and then gets the deviceToken error on the next try. The login screen always sends the device token on a registered device, so staff do not see it.
 Evidence: `e2e/specs/auth.spec.ts` "P1-AUTH-01-T04 missing username, password or deviceToken returns 422 VALIDATION_FAILED with field errors" (`test.fail`, BUG-1-009).
-Status: Open
+Status: **Verified** 2026-11-30. `P1-AUTH-01-T04` passes without the marker (the 422 lists `username`, `password` and `deviceToken`); the auth spec (31 tests) passes on the final build.
+
+### BUG-1-010: changeOrderPriceList declares an approval but not the permission the approver needs
+Severity: Low      Owner: backend-dev (contract in `docs/api/`)
+Milestone: M1.2 (contract 0.4.0)      Source: QA, found by the permission-matrix generator
+Requirement: P1-MENU-04 "changing the price list on an open order: sent lines need manager PIN"; conventions.md "Approvals"; the generator rule that every `x-approval` operation names the permission the approver must hold.
+Steps:
+1. `npm run test:unit` in `e2e/` after `redocly bundle` of contract 0.4.0 (generator problem `APPROVAL_WITHOUT_PIN_GRANT`).
+Expected: `POST /orders/{orderId}/price-list` has `x-approval: MANAGER` and `x-approval-permission: ORDER_PRICE_LIST_CHANGE_SENT` (the permission whose holders may approve, scope §3.11), so the approval cases are generated against owner and manager PINs.
+Actual: no `x-approval-permission`; its only `x-permission` is ORDER_CREATE, which no role holds with a PIN, so the generator reports "no role has the PIN grant for ORDER_CREATE" and builds no approver cases. The server rule itself (403 APPROVAL_REQUIRED / APPROVAL_INVALID, ORDER_PRICE_LIST_CHANGE_SENT) is tested in P1-MENU-04-T14/T15.
+Impact: contract metadata only; clients and tests that read `x-approval-permission` cannot tell who may approve.
+Evidence: `e2e/utils/__tests__/permission-matrix.test.ts` "P1-MENU-04 changeOrderPriceList names the permission its approver needs" (`test.fail`, BUG-1-010) and `e2e/specs/permission-matrix.spec.ts` P1-RBAC-03-T03b (`test.fail`). The known problem is listed in `e2e/utils/contract-checks.ts` so any other contract error still fails the general check.
+Status: **Verified** 2026-11-29. The contract 0.4.0 bundle has `x-approval-permission: ORDER_PRICE_LIST_CHANGE_SENT`; the generator reports no contract problem and builds the approver cases: owner and manager PINs accepted, cashier and the other roles 403 APPROVAL_INVALID (`P1-AUTH-05 [role PIN] ... changeOrderPriceList`, 8 cases pass). The `test.fail` markers and the known-problem list are removed.
+
+### BUG-1-011: A CREDIT order served TAKEAWAY without a name or token cannot be created (409 DUPLICATE)
+Severity: High      Owner: backend-dev
+Milestone: M1.2 (contract 0.4.0)      Source: QA
+Requirement: P1-CRD-01 / P1-ORD-01 "Credit uses one of the other three types as its service mode"; contract `TakeawayDetailsInput`: "Optional on CREDIT orders served TAKEAWAY (the customer is known)"; conventions.md (errors say what is wrong).
+Steps:
+1. Create an ACTIVE customer.
+2. `POST /api/v1/orders` (Idempotency-Key set) with `{"orderType":"CREDIT","serviceMode":"TAKEAWAY","customerId":"<id>","takeaway":{}}`.
+3. Control: the same request with `"takeaway":{"takeawayName":"x"}` returns 201.
+Expected: 201, a CREDIT / TAKEAWAY order linked to the customer (name or token not required).
+Actual: `409 {"title":"Conflicting data","code":"DUPLICATE"}`. The backend log shows `order_takeaway` violating the check constraint `order_takeaway_check` (takeaway_name and token_no both NULL); the generic handler turns the constraint violation into "DUPLICATE", which is also the wrong message.
+Impact: a credit takeaway order cannot be created unless the client invents a name or token (the POS can send the customer's name as a workaround). The error text misleads staff, and the same handler may hide other constraint violations as DUPLICATE.
+Evidence: `e2e/specs/orders-types.spec.ts` "P1-CRD-01-T15 a CREDIT order served TAKEAWAY needs no name or token" (`test.fail`, BUG-1-011). All other credit tests send a name.
+Status: **Verified** 2026-11-30 on the backend build of that day. `P1-CRD-01-T15` passes with the `test.fail` marker removed (201 with `takeaway: {}`); the order specs, matrix and smoke are green on that build.
+
+### BUG-1-012: Held orders list is covered by the open orders list on the POS home
+Severity: Medium      Owner: frontend-dev
+Milestone: M1.2      Source: QA (UI run, 1366x768)
+Requirement: P1-ORD-07 "Hold an order and recall it later. Held orders listed per terminal"; P1-NFR-02 touch-first POS.
+Steps:
+1. Hold three or more orders on the Cashier POS (an order with a line, then Hold).
+2. Open `/pos` and press "Held orders (n)".
+Expected: every held order is listed and can be tapped to open it for recall.
+Actual: the "Held orders" panel is only about one row high and the "Open orders (n)" heading and list are drawn on top of it. Only the first held order can be pressed; the others cannot (Playwright: "section open-orders subtree intercepts pointer events"). Screenshot: `e2e/test-results/orders-ui-P1-TKW-01-takeaw-b9324--pos-recall-it-and-carry-on-chromium-desktop/test-failed-1.png` (from the run of 2026-11-29).
+Impact: with more than one held order the cashier cannot reach the others from this screen, so recall is hard on a busy day.
+Evidence: `e2e/specs/orders-ui.spec.ts` "P1-ORD-07-T21 every row of the held-orders list on /pos can be clicked" (`test.fail`, BUG-1-012). The recall test P1-ORD-07-T20 uses a dispatched click to get past it and passes.
+Status: **Verified** 2026-11-30 (final frontend working tree). `P1-ORD-07-T21` passes with the `test.fail` marker removed: with three held orders every row of the held list can be clicked; the recall test uses a real click again. Re-verified 2026-11-30 on the reworked /pos home (simple layout, held list above the open list, own scroll areas): P1-ORD-07-T20 / T21 pass.
+
+### BUG-1-013: Long table numbers overflow the table card on the floor plan
+Severity: Low      Owner: frontend-dev
+Milestone: M1.2      Source: QA (UI run)
+Requirement: P1-DIN-04 table plan with status colours; floor contract allows table numbers of 1 to 10 characters.
+Steps: create tables with 7 to 10 character numbers (for example `Q03D3971A`) and open `/pos`.
+Expected: the label fits the card (shrinks or is cut with a tooltip).
+Actual: the number is wider than the card and overlaps the next table's label (see the same screenshot). Real restaurants use short labels such as T1 or G12, so the impact is low.
+Evidence: screenshot above; no automated test (visual).
+Status: **Verified** 2026-11-30. New `P1-DIN-04-T21`: a 10-character table number stays inside its card (it is cut with an ellipsis) and the full number is in the card's `aria-label`. Note for frontend-dev (not a bug): a long number is shown shortened on screen; a tooltip with the full number would help, but real labels are short (T1, G12). Re-verified 2026-11-30 on the reworked /pos home: P1-DIN-04-T21 passes.
+
+### BUG-1-014: Kitchen screen loses a tap after an Undo (re-sends the current status)
+Severity: Medium      Owner: frontend-dev
+Milestone: M1.3      Source: QA (UI run 2026-12-07, own stack)
+Requirement: P1-KDS-02 "Kitchen staff tap to move each KOT: NEW → PREPARING → READY → HANDED_OVER. One tap per step; undo last step within 10 s."
+Steps:
+1. Kitchen 1 screen with a NEW ticket.
+2. Tap the big button (Start): ticket PREPARING.
+3. Tap Undo: ticket NEW.
+4. Tap Start again: ticket PREPARING.
+5. Tap Ready right away.
+Expected: the ticket is READY.
+Actual: it stays PREPARING. Network log of the screen: the 5th tap sends `POST /kots/{id}/status` with PREPARING again (the backend answers 200 unchanged, as a double tap), so the tap is lost and the cook has to tap again. A reload of the list (`GET /kots`, triggered by the KOT_UPDATED events of the undo and step) seems to put back an older copy of the ticket, and the next tap computes "next status" from that copy (`stores/kds.ts`: `step(kot)` uses `nextStatus(kot.status)` of the object passed in). Without an Undo the same fast taps work (NEW → PREPARING → READY → HANDED_OVER).
+Reproduction rate: 3 of 3 in the first runs, 2 of 8 later (timing dependent).
+Impact: a cook's "Ready" tap can be silently ignored after an undo; the POS then does not get "Order ready" until the cook notices and taps again.
+Evidence: `e2e/specs/kitchen-ui.spec.ts` "P1-KDS-02-T22 Undo right after a tap puts the ticket back; the next tap moves it on again" (`test.fixme` with BUG-1-014 because it is intermittent; run it with `--repeat-each=10` to verify a fix); screenshots `e2e/test-results/kitchen-ui-P1-KOT-03-P1-KD-06591--on-again-one-tap-per-step--chromium-desktop*/test-failed-1.png`.
+Status: **Verified** 2026-12-08 (frontend: reloads merge by KOT version, taps queued per ticket and computed from the newest copy). `P1-KDS-02-T22` passes with the `fixme` removed, 10 of 10 with `--repeat-each=10`; the card is now selected by `data-kot-id`.
 

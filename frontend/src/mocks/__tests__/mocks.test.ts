@@ -41,7 +41,11 @@ describe('M1.1 sample data (m1.1-scope.md)', () => {
     expect(items.length).toBeGreaterThanOrEqual(38)
     expect(items.filter((i) => i.foreignPrice).length).toBeGreaterThanOrEqual(24)
     expect(new Set(items.map((i) => i.code)).size).toBe(items.length)
-    expect(items.every((i) => stations.some((s) => s.id === i.stationId))).toBe(true)
+    // Every kitchen item has one station; counter items (CR-3: water, soft drink) have none.
+    expect(
+      items.every((i) => (i.counterItem ? !i.stationId : stations.some((s) => s.id === i.stationId))),
+    ).toBe(true)
+    expect(items.filter((i) => i.counterItem).map((i) => i.name)).toEqual(['Bottled water', 'Soft drink'])
     expect(seedModifierGroups().map((g) => g.name)).toEqual(['Spice level', 'Extras', 'Size'])
     const tables = seedTables()
     expect(tables).toHaveLength(12)

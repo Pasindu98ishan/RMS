@@ -51,3 +51,262 @@ components:
         createdAt:
           type: string
           format: date-time
+
+    # ------------------------------------------------------------------ /topic/pos.orders (M1.2)
+    PosOrdersEventType:
+      type: string
+      description: Event names carried on `/topic/pos.orders` (M1.3 adds ORDER_READY and KOT_STATUS_CHANGED).
+      enum: [ORDER_CHANGED, TABLE_STATUS_CHANGED, ORDER_READY, KOT_STATUS_CHANGED]
+    OrderChangedEvent:
+      type: object
+      description: >-
+        An order was created or changed (lines, status, hold, table, rider). Clients showing that order or an
+        order list reload it over REST.
+      required: [event, id, at, data]
+      properties:
+        event:
+          $ref: '#/components/schemas/PosOrdersEventType'
+        id:
+          type: string
+          format: uuid
+          description: Unique message id; clients drop duplicates by this id.
+        at:
+          type: string
+          format: date-time
+        data:
+          $ref: '#/components/schemas/OrderChangedPayload'
+    OrderChangedPayload:
+      type: object
+      required: [orderId, orderNo, status, orderType, held, version]
+      properties:
+        orderId:
+          type: string
+          format: uuid
+        orderNo:
+          type: integer
+        status:
+          $ref: './orders.yaml#/components/schemas/OrderStatus'
+        orderType:
+          $ref: './orders.yaml#/components/schemas/OrderType'
+        tableId:
+          type: string
+          format: uuid
+          description: Present on dine-in orders.
+        held:
+          type: boolean
+        version:
+          type: integer
+          description: Order version after the change; a client already holding it can skip the reload.
+    TableStatusChangedEvent:
+      type: object
+      description: A table's derived status changed (P1-DIN-04). The floor plan reloads GET /tables/status or patches the table.
+      required: [event, id, at, data]
+      properties:
+        event:
+          $ref: '#/components/schemas/PosOrdersEventType'
+        id:
+          type: string
+          format: uuid
+          description: Unique message id; clients drop duplicates by this id.
+        at:
+          type: string
+          format: date-time
+        data:
+          $ref: '#/components/schemas/TableStatusChangedPayload'
+    TableStatusChangedPayload:
+      type: object
+      required: [tableId, status]
+      properties:
+        tableId:
+          type: string
+          format: uuid
+        status:
+          $ref: './orders.yaml#/components/schemas/TableStatus'
+        orderId:
+          type: string
+          format: uuid
+          description: The order whose change caused this, when there is one.
+
+    # ------------------------------------------------------------------ M1.3: ORDER_READY, KOT_STATUS_CHANGED on /topic/pos.orders
+    OrderReadyEvent:
+      type: object
+      description: >-
+        Every non-cancelled KOT of the order is READY and no station is still working on it (P1-KDS-03). The POS shows
+        an alert with a sound and lists the order under "Ready". Fires once when the last station turns READY.
+      required: [event, id, at, data]
+      properties:
+        event:
+          $ref: '#/components/schemas/PosOrdersEventType'
+        id:
+          type: string
+          format: uuid
+        at:
+          type: string
+          format: date-time
+        data:
+          $ref: '#/components/schemas/OrderReadyPayload'
+    OrderReadyPayload:
+      type: object
+      required: [orderId, orderNo, orderType]
+      properties:
+        orderId:
+          type: string
+          format: uuid
+        orderNo:
+          type: integer
+        orderType:
+          $ref: './orders.yaml#/components/schemas/OrderType'
+        tableNumber:
+          $ref: './floor.yaml#/components/schemas/TableNumber'
+        customerName:
+          type: string
+        tokenNo:
+          $ref: './orders.yaml#/components/schemas/TokenNo'
+    KotStatusChangedEvent:
+      type: object
+      description: A KOT of an order moved to another status (a step or an undo). Hint - reload the order over REST.
+      required: [event, id, at, data]
+      properties:
+        event:
+          $ref: '#/components/schemas/PosOrdersEventType'
+        id:
+          type: string
+          format: uuid
+        at:
+          type: string
+          format: date-time
+        data:
+          $ref: '#/components/schemas/KotEventPayload'
+
+    # ------------------------------------------------------------------ M1.3: /topic/kitchen.{stationId}
+    KitchenEventType:
+      type: string
+      description: Event names carried on `/topic/kitchen.{stationId}`.
+      enum: [KOT_CREATED, KOT_UPDATED, KOT_LINE_CANCELLED]
+    KitchenEvent:
+      type: object
+      description: >-
+        A ticket of this station appeared (KOT_CREATED, also a resend), changed status (KOT_UPDATED) or had a line
+        cancelled (KOT_LINE_CANCELLED, M1.4). Hint - the screen reloads GET /kots (REST is the truth).
+      required: [event, id, at, data]
+      properties:
+        event:
+          $ref: '#/components/schemas/KitchenEventType'
+        id:
+          type: string
+          format: uuid
+        at:
+          type: string
+          format: date-time
+        data:
+          $ref: '#/components/schemas/KotEventPayload'
+    KotEventPayload:
+      type: object
+      required: [kotId, kotNo, orderId, orderNo, stationId, status, resent]
+      properties:
+        kotId:
+          type: string
+          format: uuid
+        kotNo:
+          type: integer
+        orderId:
+          type: string
+          format: uuid
+        orderNo:
+          type: integer
+        tokenNo:
+          description: The takeaway token ("Token 12"), present on takeaway orders that have one (CR-1).
+          $ref: './orders.yaml#/components/schemas/TokenNo'
+        stationId:
+          type: string
+          format: uuid
+        status:
+          $ref: './orders.yaml#/components/schemas/KotStatus'
+        resent:
+          type: boolean
+
+    # ------------------------------------------------------------------ M1.3: /topic/pos.alerts
+    PosAlertEventType:
+      type: string
+      description: Event names carried on `/topic/pos.alerts`.
+      enum: [STATION_OFFLINE, STATION_ONLINE, PRINT_FAILED]
+    StationAlertEvent:
+      type: object
+      description: >-
+        A kitchen station stopped (STATION_OFFLINE: no heartbeat for 30 s) or resumed (STATION_ONLINE) sending heartbeats
+        (P1-KDS-06). The POS shows "Kitchen N offline" with a sound that repeats every 30 s while it lasts.
+      required: [event, id, at, data]
+      properties:
+        event:
+          $ref: '#/components/schemas/PosAlertEventType'
+        id:
+          type: string
+          format: uuid
+        at:
+          type: string
+          format: date-time
+        data:
+          $ref: '#/components/schemas/StationAlertPayload'
+    StationAlertPayload:
+      type: object
+      required: [stationId, stationNumber, stationName]
+      properties:
+        stationId:
+          type: string
+          format: uuid
+        stationNumber:
+          type: integer
+        stationName:
+          type: string
+        lastHeartbeatAt:
+          type: string
+          format: date-time
+    PrintFailedEvent:
+      type: object
+      description: A receipt did not print (the agent said FAILED, it never answered within 60 s, or none was connected). The POS shows "Receipt not printed - retry".
+      required: [event, id, at, data]
+      properties:
+        event:
+          $ref: '#/components/schemas/PosAlertEventType'
+        id:
+          type: string
+          format: uuid
+        at:
+          type: string
+          format: date-time
+        data:
+          $ref: '#/components/schemas/PrintFailedPayload'
+    PrintFailedPayload:
+      type: object
+      required: [jobId, terminalId, terminalName]
+      properties:
+        jobId:
+          type: string
+          format: uuid
+        terminalId:
+          type: string
+          format: uuid
+        terminalName:
+          type: string
+        error:
+          type: string
+
+    # ------------------------------------------------------------------ M1.3: /topic/print.{terminalId} (print agent only, ADR-009)
+    PrintEventType:
+      type: string
+      enum: [PRINT_JOB]
+    PrintJobEvent:
+      type: object
+      description: A job for this terminal's print agent, with its document. The agent prints an id once and answers with ackPrintJob.
+      required: [event, id, at, data]
+      properties:
+        event:
+          $ref: '#/components/schemas/PrintEventType'
+        id:
+          type: string
+          format: uuid
+        at:
+          type: string
+          format: date-time
+        data:
+          $ref: './printing.yaml#/components/schemas/PrintJob'

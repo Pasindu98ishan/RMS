@@ -20,7 +20,8 @@ Legend: ✅ granted · 🔑 can approve with PIN · `own` = only own records / o
 | `FLOOR_MANAGE` | ✅ | ✅ | — | — | — | — | — | — |
 | `DATA_IMPORT` | ✅ | — | — | — | — | — | — | — |
 | **Orders** | | | | | | | | |
-| `ORDER_CREATE` (all types) | ✅ | ✅ | ✅ | ✅ dine-in¹ | — | — | — | — |
+| `ORDER_CREATE` (dine-in orders; edit any order) | ✅ | ✅ | ✅ | ✅ | — | — | — | — |
+| `ORDER_CREATE_NON_DINE_IN` (takeaway, delivery, credit — Q-M12-1, V11) | ✅ | ✅ | ✅ | — | — | — | — | — |
 | `ORDER_VIEW` | ✅ | ✅ | ✅ | ✅ | — | — | — | — |
 | `ORDER_CUSTOM_ITEM` | ✅ | ✅ | ✅ | ✅ | — | — | — | — |
 | `ORDER_TABLE_OPS` (move / merge / split) | ✅ | ✅ | ✅ | ✅ | — | — | — | — |

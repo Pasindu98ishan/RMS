@@ -3,6 +3,11 @@ rms:
   menu:
     # The daily sold-out reset is driven by the tests themselves (AvailabilityResetIT) with the test clock.
     reset-scheduler-enabled: false
+  kitchen:
+    # The station monitor and the stuck-print-job check are driven by the tests with the test clock.
+    monitor-enabled: false
+  printing:
+    monitor-enabled: false
   security:
     bcrypt-strength: 4
   bootstrap:

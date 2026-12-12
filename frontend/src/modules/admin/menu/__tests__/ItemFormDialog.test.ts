@@ -79,6 +79,7 @@ const created = {
   name: 'Test',
   categoryId: 'c1',
   categoryName: 'Grill',
+  counterItem: false,
   stationId: 's2',
   stationName: 'K2',
   localPrice: '500.00',
@@ -129,12 +130,34 @@ describe('ItemFormDialog', () => {
       code: 'GR99',
       name: 'Test',
       categoryId: 'c1',
+      counterItem: false,
       stationId: 's2',
       localPrice: '500.00',
       active: true,
       modifierGroupIds: ['g1'],
     })
     expect(w.emitted('saved')).toHaveLength(1)
+    w.unmount()
+  })
+
+  it('CR-3 "Counter item" hides the station, needs none and sends counterItem without a station', async () => {
+    const w = mountDialog()
+    await flushPromises()
+    await type('item-code', 'BV10')
+    await type('item-name', 'Bottled water')
+    await choose('item-category', 'c1')
+    await choose('item-station', 's2')
+    const sw = q<HTMLInputElement>('item-counter')!
+    const input = sw.tagName === 'INPUT' ? sw : sw.querySelector('input')!
+    input.click()
+    await flushPromises()
+    expect(q('item-station')).toBeNull()
+    await type('item-local-price', '150')
+    q('item-save')!.click()
+    await flushPromises()
+    const body = vi.mocked(menuApi.createItem).mock.calls[0]?.[0]
+    expect(body).toMatchObject({ code: 'BV10', counterItem: true })
+    expect(body && 'stationId' in body).toBe(false)
     w.unmount()
   })
 

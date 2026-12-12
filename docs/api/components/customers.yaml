@@ -1,0 +1,115 @@
+# Customers module (M1.2, docs/requirements/m1.2-scope.md §1, §6): the customer record used by delivery and credit
+# orders (P1-CRD-01) and the phone lookup on the POS (P1-ORD-08). Credit limits and balances are Phase 4.
+components:
+  schemas:
+    CreditStatus:
+      type: string
+      description: BLOCKED customers cannot get new credit orders (409 CUSTOMER_BLOCKED, P1-CRD-01).
+      enum: [ACTIVE, BLOCKED]
+    CustomerPhone:
+      type: string
+      description: >-
+        Phone number, the lookup key; unique (409 CUSTOMER_PHONE_TAKEN). Digits with an optional leading +;
+        spaces and dashes are removed by the server before it is checked and stored.
+      minLength: 7
+      maxLength: 20
+      examples: ['0771234567']
+    Customer:
+      type: object
+      description: A customer record. Never deleted; set creditStatus BLOCKED to refuse credit.
+      required: [id, name, phone, address, creditStatus, version, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          examples: ['Nimali Silva']
+        phone:
+          type: string
+          examples: ['0771234567']
+        address:
+          type: string
+          examples: ['12 Temple Road, Netolpitiya']
+        company:
+          type: string
+        nic:
+          type: string
+          description: National identity card number.
+        notes:
+          type: string
+        creditStatus:
+          $ref: '#/components/schemas/CreditStatus'
+        version:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    CustomerPage:
+      allOf:
+        - $ref: './common.yaml#/components/schemas/PageMeta'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/Customer'
+    CreateCustomerRequest:
+      type: object
+      description: Name, phone and address are mandatory (P1-CRD-01); the rest is optional.
+      required: [name, phone, address]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        phone:
+          $ref: '#/components/schemas/CustomerPhone'
+        address:
+          type: string
+          minLength: 1
+          maxLength: 300
+        company:
+          type: string
+          maxLength: 100
+        nic:
+          type: string
+          maxLength: 20
+        notes:
+          type: string
+          maxLength: 500
+        creditStatus:
+          $ref: '#/components/schemas/CreditStatus'
+    UpdateCustomerRequest:
+      type: object
+      description: Full replacement; an optional field left out is cleared.
+      required: [name, phone, address, creditStatus, version]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        phone:
+          $ref: '#/components/schemas/CustomerPhone'
+        address:
+          type: string
+          minLength: 1
+          maxLength: 300
+        company:
+          type: string
+          maxLength: 100
+        nic:
+          type: string
+          maxLength: 20
+        notes:
+          type: string
+          maxLength: 500
+        creditStatus:
+          $ref: '#/components/schemas/CreditStatus'
+        version:
+          type: integer
+          description: Version from the last GET.

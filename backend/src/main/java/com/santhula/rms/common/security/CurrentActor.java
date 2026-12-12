@@ -25,6 +25,12 @@ public record CurrentActor(UUID userId, String username, String fullName, UUID t
         return current().orElseThrow(() -> new IllegalStateException("No authenticated user in this request"));
     }
 
+    /** True when the logged-in user's token holds this permission (for rules finer than an operation's x-permission). */
+    public static boolean hasPermission(String code) {
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && auth.getAuthorities().stream().anyMatch(a -> code.equals(a.getAuthority()));
+    }
+
     public static CurrentActor fromJwt(Jwt jwt) {
         String tid = jwt.getClaimAsString(TokenClaims.TERMINAL_ID);
         String sid = jwt.getClaimAsString(TokenClaims.SESSION_ID);

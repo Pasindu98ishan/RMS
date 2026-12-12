@@ -223,3 +223,116 @@ export const _exhaustiveM11: [
   Exhaustive<ImportType, (typeof IMPORT_TYPES)[number]>,
   Exhaustive<ReasonCategory, (typeof REASON_CATEGORIES)[number]>,
 ] = [true, true]
+
+// ---------------------------------------------------------------- M1.2 orders, customers, riders
+export type OrderType = S['OrderType']
+export type ServiceMode = S['ServiceMode']
+export type OrderStatus = S['OrderStatus']
+export type LineStatus = S['LineStatus']
+export type PriceList = S['PriceList']
+export type OrderAction = S['OrderAction']
+export type Order = S['Order']
+export type OrderSummary = S['OrderSummary']
+export type OrderSummaryPage = S['OrderSummaryPage']
+export type OrderLine = S['OrderLine']
+export type OrderLineModifier = S['OrderLineModifier']
+export type Kot = S['Kot']
+export type CreateOrderRequest = S['CreateOrderRequest']
+export type UpdateOrderRequest = S['UpdateOrderRequest']
+export type AddOrderLineRequest = S['AddOrderLineRequest']
+export type CustomItemInput = S['CustomItemInput']
+export type UpdateOrderLineRequest = S['UpdateOrderLineRequest']
+export type ChangePriceListRequest = S['ChangePriceListRequest']
+export type SplitOrderRequest = S['SplitOrderRequest']
+export type SplitOrderResult = S['SplitOrderResult']
+export type TableStatus = S['TableStatus']
+export type TableStatusEntry = S['TableStatusEntry']
+export type Customer = S['Customer']
+export type CustomerPage = S['CustomerPage']
+export type CreateCustomerRequest = S['CreateCustomerRequest']
+export type UpdateCustomerRequest = S['UpdateCustomerRequest']
+export type CreditStatus = S['CreditStatus']
+export type Rider = S['Rider']
+export type CreateRiderRequest = S['CreateRiderRequest']
+export type UpdateRiderRequest = S['UpdateRiderRequest']
+export type OrderChangedEvent = S['OrderChangedEvent']
+export type TableStatusChangedEvent = S['TableStatusChangedEvent']
+export type PosMenuItem = S['PosMenuItem']
+export type PosModifierGroup = S['PosModifierGroup']
+export type PosCategory = S['PosCategory']
+
+export type OrderReadyEvent = S['OrderReadyEvent']
+export type KotStatusChangedEvent = S['KotStatusChangedEvent']
+export type KotStatus = S['KotStatus']
+
+// ---------------------------------------------------------------- M1.3 kitchen and printing
+export type KitchenKot = S['KitchenKot']
+export type KitchenKotLine = S['KitchenKotLine']
+export type KotNextStatus = S['KotNextStatus']
+export type KitchenHeartbeat = S['KitchenHeartbeat']
+export type StationStatus = S['StationStatus']
+export type StationConnection = S['StationConnection']
+export type KitchenEvent = S['KitchenEvent']
+export type StationAlertEvent = S['StationAlertEvent']
+export type PrintFailedEvent = S['PrintFailedEvent']
+export type PrintJob = S['PrintJob']
+export type PrintJobStatus = S['PrintJobStatus']
+export type ReceiptDocument = S['ReceiptDocument']
+
+export type PrintJobType = S['PrintJobType']
+
+export const PRINT_JOB_TYPE_LABEL: Record<PrintJobType, string> = {
+  RECEIPT: 'Receipt',
+  TEST: 'Test receipt',
+}
+
+export const PRINT_JOB_STATUS_LABEL: Record<PrintJobStatus, string> = {
+  QUEUED: 'Queued',
+  SENT: 'Sent to printer',
+  PRINTED: 'Printed',
+  FAILED: 'Failed',
+}
+
+export type ListOrdersQuery = NonNullable<paths['/orders']['get']['parameters']['query']>
+export type FindCustomersQuery = NonNullable<paths['/customers']['get']['parameters']['query']>
+
+export const ORDER_TYPE_NAMES: Record<OrderType, string> = {
+  DINE_IN: 'Dine-in',
+  TAKEAWAY: 'Takeaway',
+  DELIVERY: 'Delivery',
+  CREDIT: 'Credit',
+}
+
+export const ORDER_STATUS_LABEL: Record<OrderStatus, string> = {
+  OPEN: 'Open',
+  SENT_TO_KITCHEN: 'Sent to kitchen',
+  PREPARING: 'Preparing',
+  READY: 'Ready',
+  SERVED: 'Served',
+  ASSIGNED: 'Rider assigned',
+  PICKED_UP: 'Picked up',
+  DELIVERED: 'Delivered',
+  BILLED: 'Billed',
+  BILL_PRINTED: 'Bill printed',
+  PAID: 'Paid',
+  HANDED_OVER: 'Handed over',
+  SETTLED: 'Settled',
+  CHARGED_TO_ACCOUNT: 'Charged to account',
+  CLOSED: 'Closed',
+  MERGED: 'Merged',
+  VOID: 'Void',
+}
+
+/** Statuses of orders still in progress (shown in the open-orders list). */
+export const OPEN_ORDER_STATUSES = [
+  'OPEN',
+  'SENT_TO_KITCHEN',
+  'PREPARING',
+  'READY',
+  'SERVED',
+  'ASSIGNED',
+  'PICKED_UP',
+  'DELIVERED',
+  'BILLED',
+  'BILL_PRINTED',
+] as const satisfies readonly OrderStatus[]

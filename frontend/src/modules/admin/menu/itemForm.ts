@@ -4,6 +4,9 @@ export interface ItemForm {
   code: string
   name: string
   categoryId: string
+  /** CR-3: handed over at the counter, no kitchen station. */
+  counterItem: boolean
+  /** Ignored (and not sent) for a counter item. */
   stationId: string
   localPrice: string
   /** null / empty = no foreign price. */
@@ -14,14 +17,16 @@ export interface ItemForm {
 
 /**
  * Builds the create / update body (one request, PUT is a full replacement): an empty foreign price
- * is omitted, never sent as null or "".
+ * is omitted, never sent as null or "". A counter item (CR-3) sends counterItem: true and no station;
+ * a kitchen item sends its station and counterItem: false.
  */
 export function buildItemBody(f: ItemForm): CreateMenuItemRequest & { active: boolean } {
   return {
     code: f.code.trim(),
     name: f.name.trim(),
     categoryId: f.categoryId,
-    stationId: f.stationId,
+    counterItem: f.counterItem,
+    ...(f.counterItem ? {} : { stationId: f.stationId }),
     localPrice: f.localPrice,
     ...(f.foreignPrice ? { foreignPrice: f.foreignPrice } : {}),
     active: f.active,

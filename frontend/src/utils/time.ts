@@ -62,3 +62,18 @@ export function addDays(date: string, days: number): string {
   t.setUTCDate(t.getUTCDate() + days)
   return t.toISOString().slice(0, 10)
 }
+
+/** "just now", "12 min ago", "2 h 5 min ago", "3 days ago" - for order cards. A clock slightly behind the server reads "just now". */
+export function formatAgo(iso: string | null | undefined, now: Date = new Date()): string {
+  if (!iso) return ''
+  const t = new Date(iso).getTime()
+  if (Number.isNaN(t)) return ''
+  const min = Math.floor((now.getTime() - t) / 60_000)
+  if (min < 1) return 'just now'
+  if (min < 60) return `${min} min ago`
+  const h = Math.floor(min / 60)
+  const m = min % 60
+  if (h < 24) return m ? `${h} h ${m} min ago` : `${h} h ago`
+  const d = Math.floor(h / 24)
+  return d === 1 ? '1 day ago' : `${d} days ago`
+}

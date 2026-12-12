@@ -44,6 +44,15 @@ public class DeliveryAreaService {
         return sorted(areas.findByBranchId(properties.branchId()).stream().filter(DeliveryArea::isActive).toList());
     }
 
+    /** What other modules may know about a delivery area (orders copy the fee, P1-DEL-01). */
+    public record AreaInfo(UUID id, String name, BigDecimal fee, boolean active) {
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<AreaInfo> areaInfo(UUID id) {
+        return areas.findById(id).map(a -> new AreaInfo(a.getId(), a.getName(), a.getFee(), a.isActive()));
+    }
+
     @Transactional(readOnly = true)
     public DeliveryArea get(UUID id) {
         return find(id);

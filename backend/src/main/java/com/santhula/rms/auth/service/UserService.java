@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -79,6 +80,15 @@ public class UserService {
     @Transactional(readOnly = true)
     public AppUser get(UUID id) {
         return find(id);
+    }
+
+    /** What other modules may know about a user (e.g. who created an order). */
+    public record UserInfo(UUID id, String username, String fullName) {
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<UserInfo> info(UUID id) {
+        return users.findById(id).map(u -> new UserInfo(u.getId(), u.getUsername(), u.getFullName()));
     }
 
     @Transactional

@@ -27,11 +27,13 @@ for (const [path, item] of Object.entries(spec.paths ?? {})) {
       operationId: op.operationId,
       method: method.toUpperCase(),
       path,
-      permission: op['x-permission'] ?? 'AUTHENTICATED',
+      // x-permission is one code or a list meaning "any of these" (contract 0.5.0).
+      permission: [].concat(op['x-permission'] ?? 'AUTHENTICATED'),
       idempotent: op['x-idempotent'] === true,
       approval: op['x-approval'] ?? null,
       noBearer: Array.isArray(security) && security.length === 0,
       inlineCredentials: op['x-auth'] === 'INLINE_CREDENTIALS',
+      deviceAuth: op['x-device-auth'] === true,
       terminalRequired: op['x-terminal'] === 'REQUIRED',
     })
   }
@@ -48,8 +50,8 @@ export interface OperationMeta {
   method: HttpMethod
   /** Path template as in the spec, e.g. /users/{userId}. */
   path: string
-  /** x-permission: a permission code, AUTHENTICATED or PUBLIC. */
-  permission: string
+  /** x-permission as a list: any one of these codes, or ['AUTHENTICATED'] / ['PUBLIC']. */
+  permission: readonly string[]
   /** x-idempotent: the client must send an Idempotency-Key. */
   idempotent: boolean
   /** x-approval: MANAGER / OWNER PIN approval inline, or null. */
@@ -58,6 +60,8 @@ export interface OperationMeta {
   noBearer: boolean
   /** x-auth: INLINE_CREDENTIALS - credentials travel in the body. */
   inlineCredentials: boolean
+  /** x-device-auth: the print agent's operations (X-Terminal-Id + X-Device-Token, ADR-009). */
+  deviceAuth: boolean
   /** x-terminal: REQUIRED - 403 TERMINAL_REQUIRED in a personal session (ADR-008). */
   terminalRequired: boolean
 }

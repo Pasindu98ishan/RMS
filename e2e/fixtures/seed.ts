@@ -362,19 +362,39 @@ export async function seedViaApi(api: ApiClient, data: SeedData = SEED): Promise
   const boot = requireBootstrapOwner();
   const state: SeedState = { createdAt: new Date().toISOString(), runId: env.runId, terminals: {}, users: {}, roles: {}, stations: {} };
 
-  // 1. Terminals (P1-AUTH-04). KITCHEN needs kitchenStationId; stations exist from M1.1.
+  // 1. Terminals (P1-AUTH-04). KITCHEN needs kitchenStationId; stations exist from M1.1. POS terminals are bound to
+  //    their ordering point (P1-FLOOR-02, M1.2 orders store it): Cashier POS -> "Cashier", Reception POS -> "Reception".
+  //    The ordering point ids are read from the inline-credentials setup options (no session needed).
+  const setup = await api.withToken(undefined).withTerminal(undefined).post('terminals/setup-options', { body: { username: boot.username, password: boot.password } });
+  const points = setup.ok() ? (((await setup.json()) as { orderingPoints?: Array<{ id: string; name: string }> }).orderingPoints ?? []) : [];
+  const pointFor = (type: TerminalType) => points.find((p) => p.name === (type === 'CASHIER_POS' ? 'Cashier' : type === 'RECEPTION_POS' ? 'Reception' : ''))?.id;
   for (const t of data.terminals.filter((x) => x.type !== 'KITCHEN')) {
+    const orderingPointId = pointFor(t.type);
     const reg = await ok<Schemas['TerminalRegistration']>(
-      await api.registerTerminal({ username: boot.username, password: boot.password }, { name: `${t.name} ${env.runId}`.slice(0, 50), type: t.type }),
+      await api.registerTerminal({ username: boot.username, password: boot.password }, { name: `${t.name} ${env.runId}`.slice(0, 50), type: t.type, ...(orderingPointId ? { orderingPointId } : {}) }),
       201,
       `register terminal ${t.key}`,
     );
     state.terminals[t.key] = { terminalId: reg.terminal.id, deviceToken: reg.deviceToken, name: reg.terminal.name, type: reg.terminal.type };
   }
-  // TODO(M1.1): read station ids (GET kitchen-stations), set target times (P1-SET-05), register KITCHEN_1..3.
 
   // 2. Owner session on the ADMIN terminal.
   const { client: owner, session } = await api.withTerminal(state.terminals.ADMIN).loginAs(boot.username, boot.password);
+
+  // 2b. KITCHEN_1..3 bound to stations 1..3 (M1.3: stepping a KOT needs the Kitchen terminal of its station).
+  const stationList = await ok<Array<{ id: string; number: number }>>(await owner.get('kitchen-stations'), 200, 'list stations');
+  for (const t of data.terminals.filter((x) => x.type === 'KITCHEN')) {
+    const number = Number(t.station!.slice(1));
+    const st = stationList.find((x) => x.number === number);
+    if (!st) throw new Error(`station ${number} for ${t.key} not found`);
+    state.stations[t.station!] = st.id;
+    const reg = await ok<Schemas['TerminalRegistration']>(
+      await api.registerTerminal({ username: boot.username, password: boot.password }, { name: `${t.name} ${env.runId}`.slice(0, 50), type: 'KITCHEN', kitchenStationId: st.id }),
+      201,
+      `register terminal ${t.key}`,
+    );
+    state.terminals[t.key] = { terminalId: reg.terminal.id, deviceToken: reg.deviceToken, name: reg.terminal.name, type: reg.terminal.type };
+  }
   state.users[boot.username] = session.user.id;
 
   // 3. Seeded system roles (P1-RBAC-01).

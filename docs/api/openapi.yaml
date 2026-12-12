@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: RMS API
-  version: 0.3.0
+  version: 0.6.0
   summary: Restaurant Management System for Santhula Hotel.
   description: >-
     Contract for the RMS backend (contract-first, ADR-005). Rules every endpoint follows are in
@@ -34,6 +34,23 @@ info:
 
     0.3.0 (client decision #9, ADR-008): personal login without a terminal, `sessionType` on the
     session, `x-terminal`, personal idle timeout, `clientInfo` on audit entries.
+
+
+    0.4.0 M1.2 Orders: dine-in, takeaway, delivery and credit orders, lines and modifiers, send to kitchen
+    (KOT data), hold / recall, price list change, move / merge / split, table status, rider dispatch,
+    customers and riders, `/topic/pos.orders` events. Not breaking.
+
+
+    0.5.0 M1.3 Kitchen and printing: kitchen tickets (list, step, undo, resend), station heartbeat and status,
+    print queue (test receipt, list, get, retry, agent ack / queue), `kitchenReady` on orders, kitchen / alert / print
+    STOMP events. `x-permission` may be a list (any of). `x-device-auth: true` marks the print agent's operations
+    (ADR-009). Additive except that Order and OrderSummary now always carry `kitchenReady`.
+
+
+    0.6.0 Owner change requests (m1.3-scope.md section 9). BREAKING: CR-1 the server assigns the takeaway token
+    (`tokenNo` removed from TakeawayDetailsInput, `takeawayName` optional, token on KOT events); CR-3 counter items
+    (`counterItem` on menu items, POS menu items, order lines and custom items; `stationId` / `kitchenStationId`
+    optional; counter lines make no KOT). See the change logs in paths/orders.yaml, paths/menu.yaml, paths/import.yaml.
 servers:
   - url: /api/v1
     description: Same origin as the web app (nginx proxies /api to the backend).
@@ -58,6 +75,16 @@ tags:
     description: Ordering points, tables and the floor plan (P1-FLOOR-*).
   - name: import
     description: Spreadsheet import of categories, menu items, modifier groups and tables (P1-IMP-01).
+  - name: customers
+    description: Customer records for delivery and credit orders, phone lookup (P1-CRD-01, P1-ORD-08).
+  - name: riders
+    description: The rider list delivery orders are assigned to (P1-DEL-02).
+  - name: kitchen
+    description: Kitchen screen (KDS) tickets, status steps, undo, resend, station heartbeat and status (P1-KOT-*, P1-KDS-*).
+  - name: printing
+    description: Print queue of each POS terminal, test receipt, retry, and the print agent ack / queue (P1-BILL-05, ADR-009).
+  - name: orders
+    description: Orders of every type, lines, send to kitchen, hold / recall, table operations and status, rider dispatch (P1-ORD-*, P1-DIN-*, P1-TKW-*, P1-DEL-*, P1-CRD-01).
 
 paths:
   # auth
@@ -184,6 +211,77 @@ paths:
   # M1.1 terminals.yaml
   /terminals/setup-options:
     $ref: paths/terminals.yaml#/~1terminals~1setup-options
+  # M1.2 orders.yaml
+  /orders:
+    $ref: paths/orders.yaml#/~1orders
+  /orders/{orderId}:
+    $ref: paths/orders.yaml#/~1orders~1{orderId}
+  /orders/{orderId}/lines:
+    $ref: paths/orders.yaml#/~1orders~1{orderId}~1lines
+  /orders/{orderId}/lines/{lineId}:
+    $ref: paths/orders.yaml#/~1orders~1{orderId}~1lines~1{lineId}
+  /orders/{orderId}/price-list:
+    $ref: paths/orders.yaml#/~1orders~1{orderId}~1price-list
+  /orders/{orderId}/send:
+    $ref: paths/orders.yaml#/~1orders~1{orderId}~1send
+  /orders/{orderId}/served:
+    $ref: paths/orders.yaml#/~1orders~1{orderId}~1served
+  /orders/{orderId}/hold:
+    $ref: paths/orders.yaml#/~1orders~1{orderId}~1hold
+  /orders/{orderId}/recall:
+    $ref: paths/orders.yaml#/~1orders~1{orderId}~1recall
+  /orders/{orderId}/move:
+    $ref: paths/orders.yaml#/~1orders~1{orderId}~1move
+  /orders/{orderId}/merge:
+    $ref: paths/orders.yaml#/~1orders~1{orderId}~1merge
+  /orders/{orderId}/split:
+    $ref: paths/orders.yaml#/~1orders~1{orderId}~1split
+  /orders/{orderId}/rider:
+    $ref: paths/orders.yaml#/~1orders~1{orderId}~1rider
+  /orders/{orderId}/picked-up:
+    $ref: paths/orders.yaml#/~1orders~1{orderId}~1picked-up
+  /orders/{orderId}/delivered:
+    $ref: paths/orders.yaml#/~1orders~1{orderId}~1delivered
+  /tables/status:
+    $ref: paths/orders.yaml#/~1tables~1status
+  # M1.3 kitchen.yaml, printing.yaml
+  /kots:
+    $ref: paths/kitchen.yaml#/~1kots
+  /kots/done:
+    $ref: paths/kitchen.yaml#/~1kots~1done
+  /kots/{kotId}:
+    $ref: paths/kitchen.yaml#/~1kots~1{kotId}
+  /kots/{kotId}/status:
+    $ref: paths/kitchen.yaml#/~1kots~1{kotId}~1status
+  /kots/{kotId}/undo:
+    $ref: paths/kitchen.yaml#/~1kots~1{kotId}~1undo
+  /kots/{kotId}/resend:
+    $ref: paths/kitchen.yaml#/~1kots~1{kotId}~1resend
+  /kitchen/heartbeat:
+    $ref: paths/kitchen.yaml#/~1kitchen~1heartbeat
+  /kitchen/stations/status:
+    $ref: paths/kitchen.yaml#/~1kitchen~1stations~1status
+  /terminals/{terminalId}/test-print:
+    $ref: paths/printing.yaml#/~1terminals~1{terminalId}~1test-print
+  /print-jobs:
+    $ref: paths/printing.yaml#/~1print-jobs
+  /print-jobs/{jobId}:
+    $ref: paths/printing.yaml#/~1print-jobs~1{jobId}
+  /print-jobs/{jobId}/retry:
+    $ref: paths/printing.yaml#/~1print-jobs~1{jobId}~1retry
+  /print-jobs/{jobId}/ack:
+    $ref: paths/printing.yaml#/~1print-jobs~1{jobId}~1ack
+  /print-agent/jobs:
+    $ref: paths/printing.yaml#/~1print-agent~1jobs
+  # M1.2 customers.yaml, riders.yaml
+  /customers:
+    $ref: paths/customers.yaml#/~1customers
+  /customers/{customerId}:
+    $ref: paths/customers.yaml#/~1customers~1{customerId}
+  /riders:
+    $ref: paths/riders.yaml#/~1riders
+  /riders/{riderId}:
+    $ref: paths/riders.yaml#/~1riders~1{riderId}
 
 components:
   securitySchemes:
@@ -197,8 +295,23 @@ components:
     # (and both code generators) include them.
     NotificationEvent:
       $ref: components/events.yaml#/components/schemas/NotificationEvent
-    # Inline PIN approval body (conventions.md, Approvals). First used by an operation in M1.2;
-    # listed here so both generators already emit the type.
+    OrderChangedEvent:
+      $ref: components/events.yaml#/components/schemas/OrderChangedEvent
+    TableStatusChangedEvent:
+      $ref: components/events.yaml#/components/schemas/TableStatusChangedEvent
+    OrderReadyEvent:
+      $ref: components/events.yaml#/components/schemas/OrderReadyEvent
+    KotStatusChangedEvent:
+      $ref: components/events.yaml#/components/schemas/KotStatusChangedEvent
+    KitchenEvent:
+      $ref: components/events.yaml#/components/schemas/KitchenEvent
+    StationAlertEvent:
+      $ref: components/events.yaml#/components/schemas/StationAlertEvent
+    PrintFailedEvent:
+      $ref: components/events.yaml#/components/schemas/PrintFailedEvent
+    PrintJobEvent:
+      $ref: components/events.yaml#/components/schemas/PrintJobEvent
+    # Inline PIN approval body (conventions.md, Approvals); used by changeOrderPriceList from M1.2.
     Approval:
       $ref: components/common.yaml#/components/schemas/Approval
 
@@ -217,3 +330,63 @@ x-websocket-events:
           description: A new in-app notification for this user.
           payload:
             $ref: '#/components/schemas/NotificationEvent'
+    - destination: /topic/pos.orders
+      subscribers: Every POS terminal session (Cashier and Reception).
+      x-permission: ORDER_VIEW
+      events:
+        - event: ORDER_CHANGED
+          description: An order was created or changed.
+          payload:
+            $ref: '#/components/schemas/OrderChangedEvent'
+        - event: TABLE_STATUS_CHANGED
+          description: A table's derived status changed.
+          payload:
+            $ref: '#/components/schemas/TableStatusChangedEvent'
+        - event: ORDER_READY
+          description: Every station's KOT of the order is READY (M1.3, P1-KDS-03).
+          payload:
+            $ref: '#/components/schemas/OrderReadyEvent'
+        - event: KOT_STATUS_CHANGED
+          description: A KOT of an order moved to another status (M1.3).
+          payload:
+            $ref: '#/components/schemas/KotStatusChangedEvent'
+    - destination: /topic/pos.alerts
+      subscribers: Every POS terminal session (Cashier and Reception).
+      x-permission: ORDER_VIEW
+      events:
+        - event: STATION_OFFLINE
+          description: A kitchen station sent no heartbeat for 30 s (M1.3, P1-KDS-06).
+          payload:
+            $ref: '#/components/schemas/StationAlertEvent'
+        - event: STATION_ONLINE
+          description: A kitchen station is sending heartbeats again.
+          payload:
+            $ref: '#/components/schemas/StationAlertEvent'
+        - event: PRINT_FAILED
+          description: A receipt did not print (M1.3, P1-BILL-05).
+          payload:
+            $ref: '#/components/schemas/PrintFailedEvent'
+    - destination: /topic/kitchen.{stationId}
+      subscribers: The kitchen screen of that station (a Kitchen terminal bound to it), or a user holding KDS_VIEW_ALL. Any other station is refused with an ERROR frame.
+      x-permission: [KDS_OPERATE, KDS_VIEW_ALL]
+      events:
+        - event: KOT_CREATED
+          description: A ticket was created or resent for this station.
+          payload:
+            $ref: '#/components/schemas/KitchenEvent'
+        - event: KOT_UPDATED
+          description: A ticket of this station changed status.
+          payload:
+            $ref: '#/components/schemas/KitchenEvent'
+        - event: KOT_LINE_CANCELLED
+          description: A line of a ticket was cancelled (M1.4).
+          payload:
+            $ref: '#/components/schemas/KitchenEvent'
+    - destination: /topic/print.{terminalId}
+      subscribers: The print agent of that terminal only (CONNECT with X-Terminal-Id + X-Device-Token, ADR-009).
+      x-permission: PUBLIC
+      events:
+        - event: PRINT_JOB
+          description: A receipt job to print.
+          payload:
+            $ref: '#/components/schemas/PrintJobEvent'

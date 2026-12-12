@@ -26,13 +26,16 @@ function itemSummary(i: MockItem): MenuItemSummary {
     name: i.name,
     categoryId: i.categoryId,
     categoryName: db.categories.find((c) => c.id === i.categoryId)?.name ?? '',
-    stationId: i.stationId,
-    stationName: db.stations.find((s) => s.id === i.stationId)?.name ?? '',
+    counterItem: i.counterItem,
     localPrice: i.localPrice,
     active: i.active,
     available: i.available,
     modifierGroupCount: i.groupIds.length,
     version: i.version,
+  }
+  if (i.stationId) {
+    out.stationId = i.stationId
+    out.stationName = db.stations.find((s) => s.id === i.stationId)?.name ?? ''
   }
   if (i.foreignPrice) out.foreignPrice = i.foreignPrice
   return out
@@ -46,8 +49,8 @@ function itemOut(i: MockItem): MenuItem {
     name: s.name,
     categoryId: s.categoryId,
     categoryName: s.categoryName,
-    stationId: s.stationId,
-    stationName: s.stationName,
+    counterItem: s.counterItem,
+    ...(s.stationId ? { stationId: s.stationId, stationName: s.stationName ?? '' } : {}),
     localPrice: s.localPrice,
     active: s.active,
     available: s.available,
@@ -73,6 +76,7 @@ interface ItemBody {
   code?: string
   name?: string
   categoryId?: string
+  counterItem?: boolean
   stationId?: string
   localPrice?: string
   foreignPrice?: string
@@ -90,7 +94,10 @@ function itemErrors(body: ItemBody, exceptId?: string): FieldError[] {
     fe.push({ field: 'name', message: 'Name is required (up to 100 characters)' })
   if (!db.categories.some((c) => c.id === body.categoryId))
     fe.push({ field: 'categoryId', message: 'Choose a category' })
-  if (!body.stationId)
+  if (body.counterItem) {
+    // CR-3: a counter item has no kitchen station.
+    if (body.stationId) fe.push({ field: 'stationId', message: 'A counter item has no kitchen station' })
+  } else if (!body.stationId)
     fe.push({ field: 'stationId', message: 'Choose the kitchen station that prepares this item' })
   else if (!db.stations.some((s) => s.id === body.stationId))
     fe.push({ field: 'stationId', message: 'Unknown kitchen station' })
@@ -348,7 +355,8 @@ export const menuHandlers = [
       code: body.code,
       name: body.name.trim(),
       categoryId: body.categoryId,
-      stationId: body.stationId,
+      ...(!body.counterItem && body.stationId ? { stationId: body.stationId } : {}),
+      counterItem: Boolean(body.counterItem),
       localPrice: body.localPrice,
       ...(body.foreignPrice ? { foreignPrice: body.foreignPrice } : {}),
       active: body.active ?? true,
@@ -398,7 +406,9 @@ export const menuHandlers = [
     item.code = body.code
     item.name = body.name.trim()
     item.categoryId = body.categoryId
-    item.stationId = body.stationId
+    item.counterItem = Boolean(body.counterItem)
+    if (!item.counterItem && body.stationId) item.stationId = body.stationId
+    else delete item.stationId
     item.localPrice = body.localPrice
     // PUT is a full replacement: an omitted optional field is cleared.
     if (body.foreignPrice) item.foreignPrice = body.foreignPrice
@@ -476,7 +486,8 @@ export const menuHandlers = [
               id: i.id,
               code: i.code,
               name: i.name,
-              stationId: i.stationId,
+              counterItem: i.counterItem,
+              ...(i.stationId ? { stationId: i.stationId } : {}),
               localPrice: i.localPrice,
               ...(i.foreignPrice ? { foreignPrice: i.foreignPrice } : {}),
               available: i.available,

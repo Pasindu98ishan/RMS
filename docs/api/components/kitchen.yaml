@@ -1,0 +1,163 @@
+# Kitchen module (M1.3, docs/requirements/m1.3-scope.md): the KOT read model for the kitchen screens (KDS), the status
+# steps, resend, and the station heartbeat. A KOT is created by "send to kitchen" (orders.yaml); here it is read and moved on.
+components:
+  schemas:
+    StationConnection:
+      type: string
+      description: >-
+        ONLINE = a heartbeat arrived in the last 30 s; OFFLINE = it was online and the heartbeat stopped for 30 s;
+        UNKNOWN = no heartbeat since the server started (the POS shows a grey dot).
+      enum: [ONLINE, OFFLINE, UNKNOWN]
+    KotNextStatus:
+      type: string
+      description: The status a KOT can be moved to by a tap. CANCELLED is set by the system, never by a tap.
+      enum: [PREPARING, READY, HANDED_OVER]
+    KitchenKotLine:
+      type: object
+      required: [orderLineId, name, qty, cancelled]
+      properties:
+        orderLineId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          examples: ['Chicken Fried Rice']
+        qty:
+          $ref: './orders.yaml#/components/schemas/Quantity'
+        modifierNames:
+          type: array
+          items:
+            type: string
+        note:
+          $ref: './orders.yaml#/components/schemas/OrderNote'
+        cancelled:
+          type: boolean
+          description: True after the line was cancelled following the send (M1.4); the screen shows it struck through with CANCELLED.
+    KitchenKot:
+      type: object
+      description: >-
+        One kitchen ticket as the screen needs it (P1-KOT-02). The ordering point and the "other kitchens" note are
+        computed when the KOT is read, so they stay right when a later send adds a KOT at another station.
+      required: [id, kotNo, orderId, orderNo, orderType, status, resent, kitchenStationId, kitchenStationName,
+                 targetPrepMinutes, sentAt, otherKitchens, lines, version]
+      properties:
+        id:
+          type: string
+          format: uuid
+        kotNo:
+          type: integer
+          minimum: 1
+          description: Restarts at 1 each business day.
+        orderId:
+          type: string
+          format: uuid
+        orderNo:
+          type: integer
+        orderType:
+          $ref: './orders.yaml#/components/schemas/OrderType'
+        serviceMode:
+          $ref: './orders.yaml#/components/schemas/ServiceMode'
+        status:
+          $ref: './orders.yaml#/components/schemas/KotStatus'
+        resent:
+          type: boolean
+          description: True on a copy made by resendKot; the screen labels it RESENT.
+        kitchenStationId:
+          type: string
+          format: uuid
+        kitchenStationName:
+          type: string
+        targetPrepMinutes:
+          type: integer
+          minimum: 1
+          description: The station's target; a KOT waiting longer than this is highlighted (P1-KDS-05).
+        tableNumber:
+          $ref: './floor.yaml#/components/schemas/TableNumber'
+        customerName:
+          type: string
+          description: Customer record or takeaway name; absent when the order has neither.
+        tokenNo:
+          $ref: './orders.yaml#/components/schemas/TokenNo'
+        orderingPointName:
+          type: string
+        sentAt:
+          type: string
+          format: date-time
+        preparingAt:
+          type: string
+          format: date-time
+        readyAt:
+          type: string
+          format: date-time
+        handedOverAt:
+          type: string
+          format: date-time
+        prepSeconds:
+          type: integer
+          minimum: 0
+          description: Seconds from sentAt to readyAt, once the KOT is READY (P1-KDS-08). Absent before.
+        otherKitchens:
+          type: boolean
+          description: True when the order has KOTs at other stations ("other kitchens have the rest of this order").
+        otherKitchenNames:
+          type: array
+          items:
+            type: string
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/KitchenKotLine'
+        undoUntil:
+          type: string
+          format: date-time
+          description: Present while the last step can still be undone (10 s after it was made).
+        version:
+          type: integer
+    UpdateKotStatusRequest:
+      type: object
+      description: >-
+        `status` must be the next step (NEW to PREPARING to READY to HANDED_OVER). A repeat of the status the KOT
+        already has returns it unchanged (a double tap); any other jump is 409 ILLEGAL_STATUS_TRANSITION.
+      required: [status]
+      properties:
+        status:
+          $ref: '#/components/schemas/KotNextStatus'
+    KitchenHeartbeat:
+      type: object
+      description: Answer of the heartbeat call. The screen sends it every `intervalSeconds`.
+      required: [stationId, serverTime, intervalSeconds, offlineAfterSeconds]
+      properties:
+        stationId:
+          type: string
+          format: uuid
+        serverTime:
+          type: string
+          format: date-time
+        intervalSeconds:
+          type: integer
+          examples: [10]
+        offlineAfterSeconds:
+          type: integer
+          examples: [30]
+    StationStatus:
+      type: object
+      description: Live state of one kitchen station (P1-KDS-06); the POS header dots read it.
+      required: [stationId, stationNumber, stationName, active, connection]
+      properties:
+        stationId:
+          type: string
+          format: uuid
+        stationNumber:
+          type: integer
+          minimum: 1
+          maximum: 3
+        stationName:
+          type: string
+        active:
+          type: boolean
+        connection:
+          $ref: '#/components/schemas/StationConnection'
+        lastHeartbeatAt:
+          type: string
+          format: date-time
+          description: Absent while UNKNOWN.

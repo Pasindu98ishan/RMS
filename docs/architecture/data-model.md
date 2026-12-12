@@ -31,7 +31,7 @@ branch ─┬─ terminal
         │         └─ refund
         ├─ number_counter
         ├─ print_job
-        ├─ kds_heartbeat (or in-memory + station_status)
+        ├─ station_status (KDS heartbeat, M1.3)
         ├─ notification
         └─ audit_log
 ```
@@ -62,7 +62,7 @@ branch ─┬─ terminal
 |---|---|
 | `kitchen_station` | name, number (1–3), target_prep_minutes, active |
 | `category` | name, sort_order, active |
-| `menu_item` | code (unique), name, category_id, kitchen_station_id **NOT NULL**, active, available, cost_snapshot fields reserved for Phase 2 |
+| `menu_item` | code (unique), name, category_id, kitchen_station_id (null only on a counter item), counter_item (bool, V13, CR-3; check `counter_item = (kitchen_station_id IS NULL)`), active, available, cost_snapshot fields reserved for Phase 2 |
 | `menu_item_price` | menu_item_id, price_list (`LOCAL`,`FOREIGN`), price — unique (item, list) |
 | `modifier_group` | name, required, min_select, max_select, active |
 | `modifier_option` | group_id, name, price_delta, sort_order |
@@ -79,17 +79,20 @@ branch ─┬─ terminal
 ### Orders
 | Table | Key columns |
 |---|---|
-| `order` | order_no (per business day), business_day_id, order_type (`DINE_IN`,`TAKEAWAY`,`DELIVERY`,`CREDIT`), service_mode (for CREDIT), status, price_list, ordering_point_id, terminal_id, created_by, table_id, guests, waiter_name, customer_id, customer_name, customer_phone, token_no, delivery_address, delivery_area_id, delivery_fee, rider_id, sc_rate, tax_rate, subtotal, service_charge, discount_total, tax_total, total, held (bool), idempotency_key (unique), merged_into_order_id, version |
-| `order_line` | order_id, line_no, menu_item_id (null for custom), is_custom, name_snapshot, description (custom), kitchen_station_id, qty, unit_price, modifiers_total, line_amount, note, status (`PENDING`,`SENT`,`CANCELLED`), prepared (bool), cancel_class (`WASTAGE`,`REUSABLE`,null), cancel_reason, cancelled_by, cancel_approved_by, cost_snapshot (null until Phase 2) |
+| `orders` | order_no (per business day), business_day_id, order_type (`DINE_IN`,`TAKEAWAY`,`DELIVERY`,`CREDIT`), service_mode (for CREDIT), status, price_list, ordering_point_id, terminal_id, created_by, customer_id (required for CREDIT and DELIVERY; name/phone come from the customer, not copied), sc_rate, tax_rate, subtotal, service_charge, discount_total, tax_total, total, held (bool), idempotency_key (unique), merged_into_order_id, version |
+| `order_dine_in` | order_id (PK, 1:1), table_id, guests, waiter_name, released_at (set when the table is freed). Open orders on a table: released_at null. Only a split may add a second open order to an occupied table |
+| `order_takeaway` | order_id (PK, 1:1), takeaway_name (optional), token_no (one of the two required by the V10 check). Since 0.6.0 (CR-1) the server sets token_no on create from `number_counter` `TOKEN:<day>`; older rows keep the typed token |
+| `order_delivery` | order_id (PK, 1:1), address (for this order, may differ from the customer's), delivery_area_id, delivery_fee (copied from the area at create), rider_id |
+| `order_line` | order_id, line_no, menu_item_id (null for custom), is_custom, name_snapshot, description (custom), kitchen_station_id (null on a counter line), counter_item (bool snapshot, V13, CR-3: no KOT; check as on menu_item), qty, unit_price, modifiers_total, line_amount, note, status (`PENDING`,`SENT`,`CANCELLED`), prepared (bool), cancel_class (`WASTAGE`,`REUSABLE`,null), cancel_reason, cancelled_by, cancel_approved_by, cost_snapshot (null until Phase 2) |
 | `order_line_modifier` | order_line_id, modifier_option_id, name_snapshot, price_delta |
 | `order_status_history` | order_id, from_status, to_status, at, by_user, terminal_id |
 
 ### Kitchen
 | Table | Key columns |
 |---|---|
-| `kot` | kot_no, order_id, kitchen_station_id, status (`NEW`,`PREPARING`,`READY`,`HANDED_OVER`,`CANCELLED`), resent (bool), sent_at, preparing_at, ready_at, handed_over_at |
+| `kot` | kot_no (per business day), business_day_id, order_id, kitchen_station_id, status (`NEW`,`PREPARING`,`READY`,`HANDED_OVER`,`CANCELLED`), resent (bool), sent_at, preparing_at, ready_at, handed_over_at |
 | `kot_line` | kot_id, order_line_id, qty, cancelled (bool) |
-| `station_status` | kitchen_station_id, last_heartbeat_at, online (bool) |
+| `station_status` | kitchen_station_id (PK), terminal_id, last_heartbeat_at, online (bool), updated_at. One row per station that ever sent a heartbeat; no row = UNKNOWN. Written by the heartbeat call (online) and the 5 s offline check (30 s silent, M1.3, V12). |
 
 ### Billing
 | Table | Key columns |
@@ -98,7 +101,7 @@ branch ─┬─ terminal
 | `payment` | bill_id, shift_id, method (`CASH`,`CARD`,`BANK_TRANSFER`), amount, tendered, change_given, reference, idempotency_key (unique) |
 | `refund` | bill_id, shift_id, method, amount, reason, approved_by |
 | `discount` | order_id, order_line_id (null = whole bill), rule_id, type, mode, rate, amount, staff_user_id, gov_reference, reason, comment, applied_by, approved_by |
-| `number_counter` | branch_id, name (`BILL`, `ORDER:<day>`, `KOT:<day>`), next_value — updated with `SELECT … FOR UPDATE` |
+| `number_counter` | branch_id, name (`BILL`, `ORDER:<day>`, `KOT:<day>`, `TOKEN:<day>` takeaway tokens since CR-1), next_value — updated with `SELECT … FOR UPDATE` |
 
 ### Shifts
 | Table | Key columns |
@@ -112,7 +115,7 @@ branch ─┬─ terminal
 ### Platform
 | Table | Key columns |
 |---|---|
-| `print_job` | terminal_id, type (`RECEIPT`,`X_REPORT`,`Z_REPORT`,`SHIFT_CLOSE`), payload (jsonb), status (`QUEUED`,`SENT`,`PRINTED`,`FAILED`), attempts, error |
+| `print_job` | terminal_id, type (`RECEIPT`,`TEST`,`X_REPORT`,`Z_REPORT`,`SHIFT_CLOSE`), payload (jsonb: the receipt document the agent renders), status (`QUEUED`,`SENT`,`PRINTED`,`FAILED`), attempts (times pushed to the agent), error, sent_at, printed_at (M1.3, V12, ADR-009) |
 | `notification` | user_id / role, type, title, body, read_at |
 | `audit_log` | at, user_id, terminal_id (null in a personal session), client_info (IP + trimmed User-Agent, ADR-008), action, entity_type, entity_id, before (jsonb), after (jsonb), approver_id, reason — append-only, no UPDATE/DELETE grant |
 | `idempotency_record` | key, endpoint, user_id, response_hash, created_at (24 h retention) |

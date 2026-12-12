@@ -38,7 +38,7 @@ class TestSupportIT extends IntegrationTestBase {
         loginRequest(OWNER, OWNER_PASSWORD, new TerminalKey(owner.terminalId(), "x")).andExpect(problem(403, "TERMINAL_NOT_REGISTERED"));
         Session fresh = asOwner();
         doGet(fresh, "/users?search=" + user).andExpect(jsonPath("$.totalItems").value(0));
-        doGet(fresh, "/permissions").andExpect(jsonPath("$.length()").value(38));
+        doGet(fresh, "/permissions").andExpect(jsonPath("$.length()").value(39));
         doGet(fresh, "/roles").andExpect(jsonPath("$.length()").value(8));
         doGet(fresh, "/settings/tax").andExpect(jsonPath("$.enabled").value(false));
         doGet(fresh, "/audit-log?action=LOGIN").andExpect(jsonPath("$.totalItems").value(1));

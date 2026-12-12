@@ -3,6 +3,7 @@ package com.santhula.rms.common.config;
 import com.santhula.rms.common.security.CurrentActor;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.context.annotation.Bean;
@@ -21,8 +22,12 @@ public class JpaAuditingConfig {
         return () -> CurrentActor.current().map(CurrentActor::userId);
     }
 
+    /**
+     * Truncated to microseconds, the precision Postgres stores: otherwise the response of a create shows the Java
+     * clock's extra digits and a later GET of the same row shows a different timestamp.
+     */
     @Bean
     DateTimeProvider auditingDateTimeProvider(Clock clock) {
-        return () -> Optional.of(Instant.now(clock));
+        return () -> Optional.of(Instant.now(clock).truncatedTo(ChronoUnit.MICROS));
     }
 }
