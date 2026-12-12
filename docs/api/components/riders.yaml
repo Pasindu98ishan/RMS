@@ -1,0 +1,63 @@
+# Riders module (M1.2, P1-DEL-02): the simple rider list delivery orders are assigned to. Rider accounts, the rider
+# app, NIC, vehicle and photo are Phase 4.
+components:
+  schemas:
+    RiderPhone:
+      type: string
+      description: >-
+        Digits with an optional leading +; spaces and dashes are removed by the server. Unique among active riders
+        (409 RIDER_PHONE_TAKEN).
+      minLength: 7
+      maxLength: 20
+      examples: ['0711234567']
+    Rider:
+      type: object
+      description: A rider. Never deleted, only deactivated; inactive riders cannot be assigned.
+      required: [id, name, phone, active, version, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          examples: ['Ruwan']
+        phone:
+          type: string
+        active:
+          type: boolean
+        version:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    CreateRiderRequest:
+      type: object
+      required: [name, phone]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        phone:
+          $ref: '#/components/schemas/RiderPhone'
+        active:
+          type: boolean
+          description: Defaults to true.
+    UpdateRiderRequest:
+      type: object
+      required: [name, phone, active, version]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        phone:
+          $ref: '#/components/schemas/RiderPhone'
+        active:
+          type: boolean
+        version:
+          type: integer
+          description: Version from the last GET.

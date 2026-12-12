@@ -127,7 +127,7 @@ public class MenuController implements MenuApi {
     @Override
     @PreAuthorize("hasAuthority('MENU_MANAGE')")
     public ResponseEntity<MenuItem> createMenuItem(CreateMenuItemRequest req) {
-        var view = items.create(new MenuItemService.ItemData(req.getCode(), req.getName(), req.getCategoryId(), req.getStationId(),
+        var view = items.create(new MenuItemService.ItemData(req.getCode(), req.getName(), req.getCategoryId(), req.getCounterItem(), req.getStationId(),
                 req.getLocalPrice(), req.getForeignPrice(), req.getActive(), ids(req.getModifierGroupIds())));
         return ResponseEntity.status(HttpStatus.CREATED).body(item(view));
     }
@@ -141,7 +141,7 @@ public class MenuController implements MenuApi {
     @Override
     @PreAuthorize("hasAuthority('MENU_MANAGE')")
     public ResponseEntity<MenuItem> updateMenuItem(UUID itemId, UpdateMenuItemRequest req) {
-        var view = items.update(itemId, new MenuItemService.ItemData(req.getCode(), req.getName(), req.getCategoryId(), req.getStationId(),
+        var view = items.update(itemId, new MenuItemService.ItemData(req.getCode(), req.getName(), req.getCategoryId(), req.getCounterItem(), req.getStationId(),
                 req.getLocalPrice(), req.getForeignPrice(), req.getActive(), ids(req.getModifierGroupIds())), req.getVersion());
         return ResponseEntity.ok(item(view));
     }
@@ -166,8 +166,8 @@ public class MenuController implements MenuApi {
         var menu = posMenu.menu();
         return ResponseEntity.ok(new PosMenu(utc(menu.generatedAt()),
                 menu.categories().stream().map(c -> new PosCategory(c.id(), c.name(), c.sortOrder(), c.items().stream().map(i ->
-                        new PosMenuItem(i.id(), i.code(), i.name(), i.stationId(), i.localPrice(), i.available(), i.modifierGroupIds())
-                                .foreignPrice(i.foreignPrice())).toList())).toList(),
+                        new PosMenuItem(i.id(), i.code(), i.name(), i.counterItem(), i.localPrice(), i.available(), i.modifierGroupIds())
+                                .stationId(i.stationId()).foreignPrice(i.foreignPrice())).toList())).toList(),
                 menu.modifierGroups().stream().map(g -> new PosModifierGroup(g.id(), g.name(), g.required(), g.minSelect(), g.maxSelect(),
                         g.options().stream().map(o -> new PosModifierOption(o.id(), o.name(), o.priceDelta())).toList())).toList(),
                 menu.kitchenStations().stream().map(s -> new KitchenStationOption(s.id(), s.number(), s.name())).toList()));
@@ -223,15 +223,17 @@ public class MenuController implements MenuApi {
 
     private static MenuItemSummary itemSummary(MenuItemService.ItemView v) {
         var i = v.item();
-        return new MenuItemSummary(i.getId(), i.getCode(), i.getName(), i.getCategoryId(), v.categoryName(), i.getStationId(), v.stationName(),
-                i.localPrice(), i.isActive(), i.isAvailable(), v.groups().size(), i.getVersion()).foreignPrice(i.foreignPrice());
+        return new MenuItemSummary(i.getId(), i.getCode(), i.getName(), i.getCategoryId(), v.categoryName(), i.isCounterItem(),
+                i.localPrice(), i.isActive(), i.isAvailable(), v.groups().size(), i.getVersion()).foreignPrice(i.foreignPrice())
+                .stationId(i.getStationId()).stationName(i.getStationId() == null ? null : v.stationName());
     }
 
     private static MenuItem item(MenuItemService.ItemView v) {
         var i = v.item();
-        return new MenuItem(i.getId(), i.getCode(), i.getName(), i.getCategoryId(), v.categoryName(), i.getStationId(), v.stationName(),
+        return new MenuItem(i.getId(), i.getCode(), i.getName(), i.getCategoryId(), v.categoryName(), i.isCounterItem(),
                 i.localPrice(), i.isActive(), i.isAvailable(), v.groups().stream().map(g -> new ModifierGroupRef(g.id(), g.name())).toList(),
-                i.getVersion(), utc(i.getCreatedAt()), utc(i.getUpdatedAt())).foreignPrice(i.foreignPrice());
+                i.getVersion(), utc(i.getCreatedAt()), utc(i.getUpdatedAt())).foreignPrice(i.foreignPrice())
+                .stationId(i.getStationId()).stationName(i.getStationId() == null ? null : v.stationName());
     }
 
     private static ModifierGroup group(ModifierGroupService.GroupView v) {

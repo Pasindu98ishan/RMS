@@ -15,7 +15,9 @@ import com.santhula.rms.menu.service.KitchenStationService;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,11 +36,13 @@ public class TerminalService {
     private final OrderingPointService orderingPoints;
     private final AuditService audit;
     private final RmsProperties properties;
+    private final Environment environment;
 
     @SuppressWarnings("java:S107")
     public TerminalService(TerminalRepository terminals, CredentialChecker credentials, PermissionResolver permissions,
                            RefreshTokenService refreshTokens, RegistrationRateLimiter rateLimiter, AuditService audit,
-                           RmsProperties properties, KitchenStationService stations, OrderingPointService orderingPoints) {
+                           RmsProperties properties, KitchenStationService stations, OrderingPointService orderingPoints,
+                           Environment environment) {
         this.terminals = terminals;
         this.rateLimiter = rateLimiter;
         this.stations = stations;
@@ -48,6 +52,7 @@ public class TerminalService {
         this.refreshTokens = refreshTokens;
         this.audit = audit;
         this.properties = properties;
+        this.environment = environment;
     }
 
     public record TerminalDetails(String name, TerminalType type, UUID kitchenStationId, UUID orderingPointId) {
@@ -62,6 +67,37 @@ public class TerminalService {
                 .filter(t -> active == null || t.isActive() == active)
                 .filter(t -> type == null || t.getType() == type)
                 .toList();
+    }
+
+    /** What other modules may know about a terminal (orders store its ordering point). */
+    public record TerminalInfo(UUID id, String name, TerminalType type, UUID orderingPointId, UUID kitchenStationId, boolean active) {
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<TerminalInfo> info(UUID id) {
+        return terminals.findById(id).map(t -> toInfo(t));
+    }
+
+    private static TerminalInfo toInfo(Terminal t) {
+        return new TerminalInfo(t.getId(), t.getName(), t.getType(), t.getOrderingPointId(), t.getKitchenStationId(), t.isActive());
+    }
+
+    /**
+     * The print agent's identity check (ADR-009): the terminal exists, is active and the device token matches.
+     * Empty for every failure, so the caller answers the same 401 for an unknown terminal, a wrong token and a
+     * deactivated terminal.
+     */
+    @Transactional(readOnly = true)
+    public Optional<TerminalInfo> verifyDeviceToken(UUID terminalId, String deviceToken) {
+        if (terminalId == null || deviceToken == null || deviceToken.isBlank()) {
+            return Optional.empty();
+        }
+        return terminals.findById(terminalId)
+                .filter(Terminal::isActive)
+                .filter(t -> java.security.MessageDigest.isEqual(
+                        SecureTokens.sha256Hex(deviceToken).getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                        t.getDeviceTokenHash().getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                .map(TerminalService::toInfo);
     }
 
     @Transactional(readOnly = true)
@@ -99,6 +135,40 @@ public class TerminalService {
                 .terminal(AuthSnapshots.place(terminal))
                 .after(AuthSnapshots.terminal(terminal)).build());
         return new Registration(terminal, deviceToken);
+    }
+
+    /** What happened to one fixed dev terminal. */
+    public enum DevTerminalResult { CREATED, EXISTS, NAME_TAKEN }
+
+    /**
+     * Dev profile ONLY (DevSampleDataSeeder / DevTerminals): creates a terminal with a fixed id and a fixed device token
+     * when that id does not exist yet; an existing row is never changed. Refuses to run in any other profile, so these
+     * well-known tokens can never exist in test or production (DevSampleDataAbsentIT). Audited as a registration.
+     */
+    /** True only in the dev profile: the fixed dev terminals may exist (see createDevTerminal). */
+    public boolean devTerminalsAllowed() {
+        return environment.matchesProfiles("dev");
+    }
+
+    @Transactional
+    public DevTerminalResult createDevTerminal(UUID id, TerminalDetails details, String deviceToken) {
+        if (!devTerminalsAllowed()) {
+            throw new IllegalStateException("Fixed dev terminals exist only in the dev profile");
+        }
+        if (terminals.existsById(id)) {
+            return DevTerminalResult.EXISTS;
+        }
+        validate(details);
+        String name = details.name().trim();
+        if (terminals.activeNameTaken(properties.branchId(), name, null)) {
+            return DevTerminalResult.NAME_TAKEN;
+        }
+        Terminal terminal = Terminal.withFixedId(id, properties.branchId(), name, details.type(), details.kitchenStationId(),
+                details.orderingPointId(), SecureTokens.sha256Hex(deviceToken));
+        terminals.saveAndFlush(terminal);
+        audit.record(AuditRecord.of(AuditAction.TERMINAL_REGISTERED, "TERMINAL", terminal.getId())
+                .after(AuthSnapshots.terminal(terminal)).reason("Dev seed: fixed dev terminal").build());
+        return DevTerminalResult.CREATED;
     }
 
     @Transactional

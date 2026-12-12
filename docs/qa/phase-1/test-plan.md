@@ -852,11 +852,235 @@ Results: auth-personal API 35/35, auth-personal UI 17/17, personal-session matri
 
 QA tooling: `role-grants.ts` gained the `LOGIN_ANY_DEVICE` row (38 Phase 1 codes); the generator reads `x-terminal` (REQUIRED / OPTIONAL; anything else is a contract error) and builds `sessionCases`; 6 new generator unit tests (51 total, pass).
 
-## M1.2 Orders
-_Placeholder: P1-ORD-01..10, P1-DIN-*, P1-TKW-*, P1-DEL-*, P1-CRD-*, plus the P1-AUTH-05 approval and PIN-lock rows (first x-approval operation)._
+## M1.2 Orders (contract 0.4.0, scope `docs/requirements/m1.2-scope.md`)
 
-## M1.3 Kitchen & printing
-_Placeholder: P1-KOT-01..03, P1-KDS-01..08, P1-RBAC-04-T02..T05, print agent, P1-NFR-01._
+Written 2026-11-29 from the contract while the backend and frontend are being built; **Run 2026-11-29 / 2026-11-30 (Tier 2) against the M1.2 backend and the wired frontend; own stack :8082 / :3001, database `rms_e2e`.** Specs: `orders.spec.ts` (core), `orders-state.spec.ts` (state machines), `orders-dine-in.spec.ts`, `orders-types.spec.ts`, `customers-riders.spec.ts`, `orders-ui.spec.ts` (POS happy paths), `serial.spec.ts` (numbering, business day), plus the permission matrix, `tier1-smoke.spec.ts` and the unit tests of the generator. Helpers: `utils/orders-api.ts`, `utils/stomp.ts` (STOMP client for `/topic/pos.orders`). Contract 0.4.0 adds 19 order operations (all `x-terminal: REQUIRED`), 4 customer and 3 rider operations (not terminal-bound).
+
+Decisions used as the oracle (scope §3, §10): Q-M12-1 adopted (ORDER_CREATE_NON_DINE_IN; Reception dine-in only), Q-M12-2 typed token, Q-M12-3 rider before READY, Q-M12-5 split moves PENDING and SENT lines. Orders are created by the seeded cashier / reception terminal sessions; POS terminals are now registered with their ordering point.
+
+| Test id | Test | Level | Auto | Status |
+|---|---|---|---|---|
+| P1-ORD-01-T01 ×4 | each of the four types is created OPEN, no lines, LOCAL; total = fee only for delivery | API | A | **Pass** |
+| P1-ORD-01-T02 / T03 | CREDIT needs serviceMode; serviceMode or another type's object on the wrong type is 422 | API | A | **Pass** |
+| P1-ORD-02-T01 / T02 | order stores terminal and ordering point (Cashier / Reception); editable from the other POS | API | A | **Pass** |
+| P1-ORD-03-T01 | POS menu by category with code, name, prices | API | A | **Pass** |
+| P1-ORD-03 search ≤ 300 ms on 300 items | local filtering performance | E2E | A | Not written (the real ids are known now; needs a 300-item menu) |
+| P1-ORD-04-T01..T09 (qty ×4) | snapshots of name / price / modifier deltas; required and max modifier rules (message names the group); qty 1-999; line edit (full replacement); SENT line not editable; KOT carries modifiers and note; stale version 409; totals | API | A | **Pass** |
+| P1-ORD-05-T01..T04 | custom item added; empty description, price ≤ 0, missing station 422; item and custom together 422; ORDER_CUSTOM_ITEM needed (403) | API | A | **Pass** |
+| P1-ORD-06-T01 / T02 | numbers increase within the day across types and terminals; KOT numbers increase | API | A | **Pass** |
+| P1-ORD-06-T10 | 50 concurrent creates from two terminals give 50 consecutive numbers | API (serial) | A | **Pass** |
+| P1-ORD-06-T11 | 10 parallel sends give 10 consecutive KOT numbers | API (serial) | A | **Pass** |
+| P1-ORD-06-T12 | first order after the next day start: new business day, order and KOT numbers restart at 1 (test clock) | API (serial) | A | **Pass** |
+| P1-ORD-06-T13 | CLOSED day refuses orders 409 BUSINESS_DAY_CLOSED | API | A | Deferred (M1.5) |
+| P1-ORD-07-T01..T04 | hold (no sent lines), list per terminal, ORDER_HELD on every action but recall, recall from another terminal, hold with sent lines 409 | API | A | **Pass** |
+| P1-ORD-07-T05 | held orders of an older day in day-end checks | API | A | Deferred (M1.5) |
+| P1-ORD-08-T01..T05 | customer lookup by phone / q, phone normalisation, quick-create, CUSTOMER_PHONE_TAKEN | API | A | **Pass** |
+| P1-ORD-09-T01 ×15 states | `allowedActions` equals the legal actions in every reachable state of every type | API | A | **Pass** |
+| P1-ORD-09-T02 ×180 | each of 12 actions tried in every state: legal 2xx; illegal 409 ILLEGAL_STATUS_TRANSITION / ORDER_HELD / LINE_NOT_EDITABLE with a plain-English detail | API | A | **Pass** |
+| P1-ORD-09-T03 ×4 | READY / ASSIGNED / PICKED_UP / DELIVERED transitions, automatic SERVED | API | A | Deferred (M1.3: READY comes from the KDS) |
+| P1-ORD-09-T20 | UI shows only the allowed actions | E2E | A | **Pass** |
+| P1-ORD-10-T01..T05 | same key twice = one order; different body 422 IDEMPOTENCY_MISMATCH; missing key refused; double-clicked send makes one KOT set; 10 parallel creates give one order | API | A | **Pass** |
+| P1-MENU-04-T10..T15 | FOREIGN prices; no foreign price 422; free change before send re-prices all lines; after send: 403 APPROVAL_REQUIRED, cashier PIN APPROVAL_INVALID, manager PIN re-prices SENT and PENDING lines, audited with the approver | API | A | **Pass** |
+| P1-MENU-06-T40 / P1-MENU-02-T40 | sold-out, inactive item, inactive category: 409 ITEM_UNAVAILABLE | API | A | **Pass** |
+| P1-CAN-01-T01..T03 | pending line removed without approval (CANCELLED, totals exclude it, LINE_CANCELLED audited); sent line 409; cancelled line not sent | API | A | **Pass** |
+| P1-KOT-01-T01..T03 | 3 stations = 3 KOTs with only their items; custom item to its station; send with nothing pending 409 | API | A | **Pass** |
+| P1-DIN-01-T01..T10 | table + guests (+ waiter); 422 cases; TABLE_OCCUPIED; race for one table (exactly one wins); inactive / unknown table; header change audited | API | A | **Pass** |
+| P1-DIN-02-T01 / P1-DIN-03-T01..T02 | send makes KOTs for all pending lines; later sends make new KOTs with the new lines only; SERVED goes back to SENT_TO_KITCHEN on add + send | API | A | **Pass** |
+| P1-DIN-03-T03 | bill superseded after adding to a BILL_PRINTED order | API | A | Deferred (M1.4) |
+| P1-DIN-04-T01..T04 | `/tables/status` FREE / OCCUPIED with order; ORDER_CHANGED and TABLE_STATUS_CHANGED reach another POS within 3 s; kitchen gets nothing; table freed by merge / move | API (STOMP) | A | **Pass** |
+| P1-DIN-04-T20 | table turns occupied on the Reception POS without reload | E2E | A | **Pass** |
+| P1-DIN-04-T05 | BILL_PRINTED colour | API | A | Deferred (M1.4) |
+| P1-DIN-05-T01..T10 | move (FREE only, audited); merge (lines, totals, MERGED + mergedIntoOrderId, KOTs stay, PRICE_LIST_MISMATCH, bad targets); split (same table allowed, FREE table, OCCUPIED 409, sum of totals unchanged, KOT history stays, idempotent, one line stays); ORDER_TABLE_OPS | API | A | **Pass** |
+| P1-TKW-01-T01..T05 | name, token, both; neither 422; token ≤ 20; linked customer; TAKEAWAY service-charge rule | API | A | **Pass** |
+| P1-TKW-02-T01 / T02 | send before payment 409 ILLEGAL_STATUS_TRANSITION (message names payment); Send never offered | API | A | **Pass** |
+| P1-TKW-02-T03 | pay then automatic send | API | A | Deferred (M1.4) |
+| P1-DEL-01-T01..T05 | customer + address + area, fee copied; missing customer / address / area 422; inactive area refused; fee follows the area on the order only; DELIVERY rule | API | A | **Pass** |
+| P1-DEL-02-T01..T04 | riders: create (owner, manager), cashier lists only, active filter, RIDER_PHONE_TAKEN (inactive reusable), validation | API | A | **Pass** |
+| P1-DEL-03-T01..T03, T05 | assign before READY (status stays), reassign, inactive rider refused, picked up / delivered before READY 409, DELIVERY_MANAGE (Reception 403) | API | A | **Pass** |
+| P1-DEL-03-T04 | READY → ASSIGNED → PICKED_UP → DELIVERED | API | A | Deferred (M1.3) |
+| P1-DEL-03-T20 | cashier assigns a rider on the delivery board | E2E | A | **Pass** |
+| P1-DEL-01-T20 / P1-ORD-08-T20 | New delivery: phone lookup pre-fills the address, area shows the fee, order created; unknown phone: quick-create customer used for the order | E2E | A | **Pass** |
+| P1-ORD-07-T21 | every row of the held-orders list on `/pos` can be clicked | E2E | A | **Pass** (BUG-1-012 verified 2026-11-30) |
+| P1-ORD-07-T30..T33 | /pos/orders full screen (opened from the "Open orders" button on /pos): lists open orders, Back returns to the floor; search by token, type chips with counts, no-match message; tapping a card opens the order; status chips Open / Sent | E2E | A | **Pass** (new 2026-11-30) |
+| P1-ORD-07-T34 / T35 | /pos/orders needs a terminal session (owner personal session: "Use a registered counter device"); Reception can open it | E2E | A | **Pass** (new 2026-11-30) |
+| P1-RBAC-03 UI `/pos/orders` ×8 | UI route matrix row added (ORDER_VIEW): reachable for owner, manager, cashier, reception; blocked for kitchen, rider, inventory, HR | E2E | A | **Pass** |
+| P1-DIN-04-T21 | a 10-character table number stays inside its table card; full number in the aria-label | E2E | A | **Pass** (BUG-1-013 verified 2026-11-30) |
+| P1-FLOOR-02-T40 ×2 | a Cashier / Reception POS terminal registered WITHOUT an ordering point: its orders carry the default Cashier / Reception | API | A | **Pass** (new 2026-11-30) |
+| P1-NFR-01-T01 / T02 | order save and send/KOT under 3 s: API (30 orders in a row) and UI (add line, send + KOT), quiet machine | API + E2E (serial) | A | **Pass** (see results) |
+| P1-CRD-01-T01..T05, T10..T14 | customer record (mandatory fields, optional company / NIC / notes, ACTIVE default), full-replacement PUT, block, VERSION_CONFLICT; credit per service mode, customer required, BLOCKED 409 on create and on update (delivery for the same customer still allowed), occupied table | API | A | **Pass**; T15 (credit takeaway without name) **Fail: BUG-1-011** (`test.fail`) |
+| P1-CRD-02-T01 | CHARGED_TO_ACCOUNT, credit sales report | API | A | Deferred (M1.4 / M1.5) |
+| P1-DIN-01-T20 / P1-DIN-03-T20 | POS: table → guests → item with required modifier (blocked until chosen) → send; server totals shown; second send = second KOT | E2E | A | **Pass** |
+| P1-TKW-01-T20 / P1-ORD-07-T20 | POS: takeaway needs name or token, no Send before payment; hold / held list / recall | E2E | A | **Pass** |
+| P1-RBAC-01-T20 / T21 | Reception sees no New takeaway / delivery / credit; cashier sees all three | E2E | A | **Pass** |
+| P1-RBAC-01-T40 ×3, T41 | Reception creates DINE_IN only (takeaway, delivery, credit 403); cashier can | API | A | **Pass** |
+| P1-AUTH-04-T70 / T71 | personal session: 403 TERMINAL_REQUIRED on create / list / table status; customer and rider lists work | API | A | **Pass** |
+| P1-AUTH-04 [personal:owner / manager] ×38 | generated from `x-terminal: REQUIRED`: 19 order operations × owner and manager expect 403 TERMINAL_REQUIRED (rider, inventory, HR: plain 403) | API | A | **Pass** |
+| P1-RBAC-03 matrix | the generated role × operation matrix covers the new operations; kitchen, rider, inventory, HR reach no order operation | API | A | **Pass** |
+| SMOKE-ORDER ×4, SMOKE-SESSION ×19 | Tier 1: dine-in create / line / send / KOT / totals; takeaway 409, delivery fee, blocked credit; idempotency + Reception 403; hold / recall / move / table status; owner personal session gets TERMINAL_REQUIRED on each order operation | API | A | **Pass** |
+| P1-AUTH-05 approval rows | approver PIN × `changeOrderPriceList` (first x-approval operation): owner and manager PINs accepted; cashier, reception, kitchen, rider, inventory, HR 403 APPROVAL_INVALID | API | A | **Pass** (8 cases; BUG-1-010 verified) |
+
+### Results (2026-11-29, own backend :8082 with database `rms_e2e`)
+| Area | Tests | Pass | Expected-fail (bug) | Deferred (`fixme`) | Flaky |
+|---|---|---|---|---|---|
+| Tier 1 smoke (`npm run test:smoke`) | 237 | 237 | 0 | 0 | 0 |
+| M1.2 order specs (orders, orders-state, orders-dine-in, orders-types) | 318 | 306 | 1 (BUG-1-011) | 10 | 1 |
+| customers-riders | 16 | 16 | 0 | 0 | 0 |
+| Permission matrix: terminal-session role cases | 947 | 945 | 0 | 2 skipped (public) | 0 |
+| Permission matrix: personal-session cases (incl. 38 TERMINAL_REQUIRED) | 515 | 515 | 0 | 0 | 0 |
+| Approver PIN cases (`changeOrderPriceList`) | 8 | 8 | 0 | 0 | 0 |
+| Serial: P1-ORD-06 numbering and business day | 4 | 3 | 0 | 1 (T13, M1.5) | 0 |
+
+First run: 20 failures in 1806 tests. 16 of them were one product bug (BUG-1-011), 4 were test mistakes (split returns 201 as the contract says; merge into itself is a 422 field error on `targetOrderId`, not 409): the tests were corrected. One flaky case under load (P1-AUTH-04-T70, passes 6 of 6 alone), not chased. The serial run also tried P1-AUD-03-T12, which needs the second backend on :8083 that was not started this run (not an M1.2 item).
+Q45 to Q50 answered by the lead and asserted: 400 without Idempotency-Key, same-key requests in flight all return the original 201, 409 ILLEGAL_STATUS_TRANSITION on any action on a MERGED order, 422 field error for an inactive or unknown table or area, 409 for merging credit orders of different customers, a refused STOMP SUBSCRIBE gets an ERROR frame.
+
+Second run 2026-11-30 (backend rebuilt from the then-current source, frontend wired; frontend adopted every id in `TID.pos`):
+| Area | Tests | Pass | Expected-fail (bug) | Deferred | Flaky |
+|---|---|---|---|---|---|
+| Tier 1 smoke | 237 | 237 | 0 | 0 | 0 |
+| Order specs, customers-riders, permission matrix (API) | 1807 | 1795 | 0 | 10 `fixme` + 2 public skipped | 0 |
+| UI: orders-ui, auth-personal-ui, menu-ui, UI route matrix | 221 | 220 | 1 (BUG-1-012) | 0 | 0 |
+| P1-NFR-01 latency (serial, quiet machine) | 2 | 2 | 0 | 0 | 0 |
+
+First UI run (2026-11-29, before the build above): 215 pass, 4 failures, 1 flaky. Two were my test mistakes (the held list sits behind a "Held orders (n)" toggle; table cards on a shared floor can overlap, so the test dispatches the click), one product bug (BUG-1-012, held list covered), two flaky items-screen searches (P1-MENU-03-T20b, P1-MENU-02-T22: "13 items" shown instead of 1 under load, pass alone, not chased). BUG-1-011 is Verified on the later build. BUG-1-013 (Low, long table numbers overflow the card) has no test.
+
+P1-NFR-01 (order save and KOT within 3 s), quiet machine, nothing else running: API create p50 112 / p95 365 / max 569 ms, add line p50 106 / p95 290 / max 384 ms, send (KOT) p50 139 / p95 399 / max 734 ms (30 orders in a row). In the browser, 5 rounds: add line 406 to 565 ms from click to the line in the cart, send to the line marked Sent plus KOT count 411 to 540 ms. All far below 3 s: the 3 to 6 s that frontend-dev saw were caused by machine load (a parallel test run), not by the product. The check on the real staging server (P1-NFR-01 says "on staging") is still open.
+
+Final verification 2026-11-30 (backend and frontend rebuilt from the then-current working tree: default ordering point from the terminal type, fetch-join fixes in listOrders / getTableStatuses / getOrder, error mapping with non-unique database violations as 500 INTERNAL_ERROR):
+| Area | Tests | Pass | Expected-fail (bug) | Deferred | Flaky |
+|---|---|---|---|---|---|
+| Tier 1 smoke | 237 | 237 | 0 | 0 | 0 |
+| API: orders, customers-riders, auth, permission matrix | 1840 | 1828 | 0 | 10 `fixme`, 2 public skipped | 0 |
+| UI: orders-ui, auth-personal-ui, UI route matrix | 195 | 195 | 0 | 0 | 0 |
+
+BUG-1-009, BUG-1-012 and BUG-1-013 verified. Two incidents were environment, not product: the Vite dev server on :3001 stopped during one UI run (ERR_CONNECTION_REFUSED, restarted, the run repeated clean), and a held-list test raced the page load (now waits for the list). One table-card check was adjusted to the fix (long numbers are cut with an ellipsis instead of overflowing). Nothing in the tests exercises the 500 INTERNAL_ERROR mapping directly: the duplicate cases (customer phone, rider phone, table, idempotency) still answer their own 409 codes and pass.
+
+Re-run 2026-11-30 after the owner-requested /pos change (lead edited `frontend/`: simple /pos home, compact order cards, new full-screen /pos/orders; backend unchanged): Tier 1 smoke 237 / 237; UI (orders-ui, auth-personal-ui, UI route matrix, now 21 routes × 8 roles) 209 / 209 after one test fix (P1-RBAC-03-T09 counted 20 routes as a constant; it now uses the number of route rules). 6 new UI tests for /pos/orders pass; BUG-1-012 and BUG-1-013 re-verified.
+
+QA tooling for M1.2: `role-grants.ts` has ORDER_CREATE as a plain grant for Reception plus the new ORDER_CREATE_NON_DINE_IN row (39 Phase 1 codes); the seed registers POS terminals with their ordering point; `contract-checks.ts` lists known contract problems (BUG-1-010) so the general contract check still fails on any new one; a unit test checks that exactly the 19 order operations are `x-terminal: REQUIRED`. QA unit tests: 53 pass. BUG-1-009 (login 422 field list) is Fixed (pending verify); its `test.fail` marker is removed.
+
+### Open questions for M1.2
+| # | Question | Req |
+|---|---|---|
+| Q44 | The frontend test ids for the POS screens are PROPOSED (`TID.pos` in `pages/testids.ts`: floor tables with `data-status`, `order-action-<ACTION>`, `menu-item-<code>`, modifier and delivery board ids). Frontend-dev to report the real ids; the dialogs for customer lookup, table operations, rider assignment and price-list change are not written yet. | P1-ORD-* |
+| Q45 | Idempotency: a request with the same key while the first is still running: 409 or wait and return the original? P1-ORD-10-T05 accepts 201 or 409 for the extra calls but requires one order. | P1-ORD-10 |
+| | **Answer (backend-dev, 2026-11-29):** it waits and returns the original response (the key is locked per user and endpoint with a transaction advisory lock), so the extra calls get 201 with the same order; never 409. Tighten T05 to 201 for every call. Written in conventions.md (Idempotency). | |
+| Q46 | A missing Idempotency-Key on createOrder: 400 or 422? Tests accept either. | P1-ORD-10 |
+| | **Answer:** 400 (a missing required header is a malformed request, conventions.md). Same for send and split. A permission failure still wins (403 before 400). | |
+| Q47 | Which code for an edit on a MERGED or final order? Only ILLEGAL_STATUS_TRANSITION, LINE_NOT_EDITABLE and ORDER_HELD are accepted for illegal actions. | P1-ORD-09 |
+| | **Answer:** 409 ILLEGAL_STATUS_TRANSITION for every action on a MERGED or final order, including add / change / remove line (the order is checked before the line); ORDER_HELD only for a held order; LINE_NOT_EDITABLE only when the order is editable but that line is SENT or CANCELLED. A line id that is not on the order is 404. | |
+| Q48 | An inactive table or area at create: 404, 409 or 422? Tests accept 404 / 409 / 422. | P1-DIN-01, P1-DEL-01 |
+| | **Answer:** 422 with a field error (`dineIn.tableId`, `delivery.deliveryAreaId`, `tableId` on move / split) for an unknown or inactive table or area: it is a bad value in the body, not a missing path resource. 404 is only for ids in the path. 409 TABLE_OCCUPIED is for an active table that has an open order. | |
+| Q49 | Merging two CREDIT orders of different customers is refused by the contract (same customer only); not yet tested. | P1-DIN-05 |
+| | **Answer:** 409 ILLEGAL_STATUS_TRANSITION ("Only orders of the same kind (and, for credit, the same customer) can be merged."). A DINE_IN and a CREDIT dine-in order differ in type, so that is the same 409. Backend test: `TableOpsIT`. | |
+| Q50 | Kitchen subscribing to `/topic/pos.orders`: does the server refuse the SUBSCRIBE (ERROR frame) or deliver nothing? The test accepts both. | P1-DIN-04 |
+| | **Answer:** the server refuses the SUBSCRIBE with a STOMP ERROR frame (needs ORDER_VIEW and a terminal session; a kitchen terminal and a personal session are refused; any other topic is refused too). CONNECT without a valid Bearer token is refused the same way. Backend test: `StompAuthChannelInterceptorTest`. Tighten the test to expect the ERROR. | |
+
+## M1.3 Kitchen & printing (contract 0.5.0, scope `docs/requirements/m1.3-scope.md`, ADR-003, ADR-009)
+
+Written 2026-12-01 from the contract; **run 2026-12-07 (Tier 2)** on the M1.3 backend (seconds test clock, `/test/monitors/run`, schedulers off in the test profile) and the wired frontend, own stack :8082 / :3001, database `rms_e2e`. Specs: `kitchen.spec.ts` (KOT content, push, steps, undo, order status mapping, resend, isolation, heartbeat), `printing.spec.ts` (test receipt, agent identity, ack / fail / retry, agent STOMP), `kitchen-ui.spec.ts` (KDS board and POS alerts, two browser contexts), `serial.spec.ts` (30 s heartbeat offline, 60 s stuck print job, POS offline banner), Tier 1 smoke, permission matrix. Helpers: `utils/kitchen-api.ts` (endpoints, kitchen clients per station, sent orders per station, the agent client with X-Terminal-Id + X-Device-Token), `utils/stomp.ts` (CONNECT with device headers). Contract 0.5.0 adds 13 operations: 10 `x-terminal: REQUIRED` (kitchen and POS print queue), `createTestPrint` (TERMINAL_MANAGE, no terminal), and the two agent operations (`x-permission: PUBLIC`, `x-device-auth: true`, no role cases; tested by device-token rules).
+
+Decisions used as the oracle: scope §3 (forward-only steps, 10 s undo, station isolation incl. STOMP ERROR, 30 s heartbeat, order status mapping, resend, agent identity, print job ids, 60 s stuck rule), ADR-009 §2 to §6, backend notes of 2026-11-30 (repeat of the current status = 200 unchanged; `kitchenReady` = at least one READY KOT and none NEW / PREPARING; UNDO_EXPIRED, AGENT_UNAUTHORIZED).
+
+| Test id | Test | Level | Auto | Status |
+|---|---|---|---|---|
+| P1-KOT-01-T10 | 3 stations: each kitchen screen lists only its KOT with only its items | API | A | **Pass** |
+| P1-KOT-02-T10..T12 | KOT no, order no, type, table, ordering point, time, qty, modifiers, notes, target time; "other kitchens" computed when read (turns true after a later send at another station, with names); delivery KOT carries the customer name | API | A | **Pass** |
+| P1-KOT-02-T20 | KDS card shows "other kitchens have the rest" | E2E | A | **Pass** |
+| P1-KOT-03-T10 | KOT_CREATED on `/topic/kitchen.{station}` within 3 s; other stations get nothing | API (STOMP) | A | **Pass** |
+| P1-KOT-03-T20 | POS Send (UI) to the ticket on the Kitchen 1 screen within 3 s (two browser contexts) | E2E | A | **Pass** |
+| P1-KDS-01-T10 | open KOTs oldest first; HANDED_OVER leaves the list; `status` filter | API | A | **Pass** |
+| P1-KDS-01-T11..T15 | Kitchen 1 cannot read / list / step a Kitchen 2 ticket (403); Kitchen 1 SUBSCRIBE to kitchen.2 gets an ERROR frame; cashier (KDS_VIEW_ALL) reads and subscribes any station but cannot step; Reception cannot list or step; manager / owner on a POS or admin terminal read every station but get 403 on step and undo (Q53) | API (+STOMP) | A | **Pass** |
+| P1-KDS-01-T16 | listKots without stationId: own station on a Kitchen terminal, every station for a POS user with KDS_VIEW_ALL (Q54) | API | A | **Pass** |
+| P1-KDS-02-T10..T15 | NEW → PREPARING → READY → HANDED_OVER with step times; jumps 409; HANDED_OVER final; double tap 200 unchanged; undo within 10 s (`undoUntil`); NEW has nothing to undo; undo after 10 s 409 UNDO_EXPIRED (real 11 s wait); done list (2 h) newest first | API | A | **Pass** |
+| P1-KDS-02-T20 | KDS big button Start / Ready / Handed over; Undo right after a tap | E2E | A | **Pass**; P1-KDS-02-T22 Undo + next tap: **Pass** 10 of 10 (BUG-1-014 verified 2026-12-08) |
+| P1-KDS-03-T10 / T11 | ORDER_READY only after the LAST station is READY, exactly once; `kitchenReady` follows; KOT_STATUS_CHANGED sent; `listOrders?kitchenReady=true` | API (STOMP) | A | **Pass** |
+| P1-KDS-03-T20 / T21 | POS shows the "Order ready #n" toast and the order in the Ready (n) list only after the last station; order screen shows the kitchen-ready mark and KOT statuses | E2E | A | **Pass** |
+| P1-ORD-09-T10..T13 | dine-in stays SENT_TO_KITCHEN while cooking, SERVED after the last HANDED_OVER; delivery PREPARING → READY → ASSIGNED → PICKED_UP → DELIVERED (un-defers M1.2 P1-ORD-09-T03 / P1-DEL-03-T04); rider chosen while cooking → ASSIGNED at READY; undo of the READY step puts the order back | API | A | **Pass** |
+| P1-ORD-09-T14 / P1-TKW-02-T10 | a cancelled KOT does not hold the order back; takeaway PREPARING / READY | API | A | Deferred (M1.4: cancelled lines after send, takeaway payment) |
+| P1-KDS-04-T10 / T11 | resend: copy KOT (resent, new KOT no, NEW, same lines, same station), line statuses unchanged, audited; MERGED order 409; kitchen user cannot resend (ORDER_CREATE) | API | A | **Pass** |
+| P1-KDS-04-T12 | cancelled line struck through, KOT_LINE_CANCELLED | API | A | Deferred (M1.4) |
+| P1-KDS-04-T20 | resend from the POS order screen shows RESENT on the kitchen screen | E2E | A | **Pass** |
+| P1-KDS-05-T10 | KOT carries the station's target time | API | A | **Pass** |
+| P1-KDS-05-T20 | a ticket waiting past the station target is highlighted (seconds clock) | E2E (serial) | A | **Pass** |
+| P1-KDS-06-T10 / T11 | heartbeat names the station, 10 s / 30 s timings, station ONLINE in `/kitchen/stations/status` (by number); heartbeat from a non-kitchen terminal 403 | API | A | **Pass** |
+| P1-KDS-06-T20 | 29 s after the last heartbeat ONLINE; 31 s (seconds clock + monitor run) STATION_OFFLINE once on `/topic/pos.alerts` and OFFLINE; next heartbeat STATION_ONLINE | API (serial) | A | **Pass** |
+| P1-KDS-06-T23 | real-time offline detection by the scheduler | M | M | Manual on staging / UAT (schedulers off in the test profile) |
+| P1-KDS-06-T21 / T22 | POS header dots (ONLINE after a heartbeat); closing the Kitchen 3 screen shows "Kitchen 3 offline" on the POS within 40 s and the dot turns OFFLINE | E2E (T22 serial) | A | **Pass** |
+| P1-KDS-07-T10 | tickets sent while a screen was away are in the list it reloads | API | A | **Pass** |
+| P1-KDS-08-T10 | prepSeconds = readyAt − sentAt once READY, absent before | API | A | **Pass** |
+| P1-BILL-05-T10 / T11 | test receipt: TEST job, 48-column document with CUT and DRAWER_KICK, audited; ADMIN / KITCHEN terminal 422, deactivated 409, cashier 403 | API | A | **Pass** |
+| P1-BILL-07-T10 | test receipt text has TEST RECEIPT, the restaurant name, the terminal name and the date / time (Q55) | API | A | **Pass** |
+| P1-BILL-05-T20..T23 | agent lists only its own QUEUED / SENT jobs; wrong token, unknown terminal, deactivated terminal 401 AGENT_UNAUTHORIZED; bearer token is not an agent (401); ack of another terminal's job 403, nothing changes | API | A | **Pass** |
+| P1-BILL-05-T30..T34 | PRINTED leaves the queue, repeat PRINTED 200 unchanged, never back to FAILED; FAILED needs an error (422) and raises PRINT_FAILED; POS FAILED list; retry FAILED → QUEUED, non-FAILED 409, audited; own terminal only (403), owner (TERMINAL_MANAGE) sees any; list has no document | API | A | **Pass** |
+| P1-KDS-02-T16 | undo 9 s after a step works, 11 s after is 409 UNDO_EXPIRED (seconds clock) | API (serial) | A | **Pass** |
+| P1-BILL-05-T35 / T36 | getPrintJob: TERMINAL_MANAGE reads any job, also from a personal session; unknown 404; BILL_REPRINT only its own terminal's job (other POS 403); Kitchen 403 | API | A | **Pass** |
+| P1-BILL-05-T40..T42 | agent STOMP with device headers gets PRINT_JOB on its own topic; another terminal's topic ERROR; bearer token on a print topic ERROR; wrong device token cannot CONNECT | API (STOMP) | A | **Pass** |
+| P1-BILL-05-T60 / T61 | job with no agent: QUEUED at 59 s, FAILED "No print agent connected" at 61 s with PRINT_FAILED; SENT but not acknowledged for 61 s: FAILED | API (serial) | A | **Pass** |
+| P1-BILL-05-T20 / T21 (UI) | "Receipt not printed - retry" prompt on the POS, Retry queues again; Admin → Terminals "Print test receipt" | E2E | A | **Pass** |
+| P1-BILL-05-T50 | ESC/POS bytes, 48 columns, cut, drawer kick, one print per job id, no reprint after restart, reconnect | Unit (print-agent) | A | Deferred to the print-agent unit tests; real printer M1.6 (Q-M13-1) |
+| P1-AUTH-04 [personal:owner / manager] | the 10 new terminal-bound operations × owner and manager: 403 TERMINAL_REQUIRED (generated from `x-terminal`) | API | A | **Pass** |
+| P1-RBAC-03 matrix | role × operation for the 13 new operations (156 cases incl. personal-session ones): Cashier and Reception cannot step (403); step / undo / heartbeat are called from the KITCHEN_1 terminal for the allowed roles (they need a Kitchen terminal, Q53); kitchen own-station cases are `allow-scoped` (fixme in the matrix, tested in P1-KDS-01-T11..T16); agent operations PUBLIC (no role cases) | API | A | **Pass** |
+| SMOKE-KITCHEN / SMOKE-PRINT | Tier 1: send → Kitchen 1 list → PREPARING → READY → kitchenReady, heartbeat, Kitchen 2 403; test receipt → agent list → ack PRINTED twice, wrong token 401 | API | A | **Pass** |
+
+### Results (2026-12-07)
+| Area | Tests | Pass | Expected-fail | `fixme` / skipped | Flaky |
+|---|---|---|---|---|---|
+| Tier 1 smoke | 273 | 273 | 0 | 0 | 0 |
+| API: kitchen, printing, order specs, permission matrix | 2015 | 2014 after test fixes | 0 | 20 `fixme`, 4 skipped | 1 (matrix case, passed on retry) |
+| Serial: kitchen / print windows, numbering, latency | 13 | 11 | 0 | 2 (real-time scheduler check, M1.5 day close) | 0 |
+| UI: kitchen-ui, orders-ui, UI route matrix, auth-personal-ui | 219 | 218 after test fixes | 0 | 1 (BUG-1-014, intermittent) | 0 |
+
+Failures of the first runs, by cause:
+- Test environment: KITCHEN_1..3 terminals were never seeded (the seed had a TODO from M1.1, kitchen users fell back to the Cashier POS); the seed now registers them bound to stations 1..3. The business-day test (P1-ORD-06-T12) moves the clock into the next day, which closes today's day: every later order in the same database got 409 BUSINESS_DAY_CLOSED; it now runs last in serial and runs start from a reset database.
+- Test mistakes (fixed): resend is audited on the NEW KOT (entity KOT, reason "Resent to the kitchen"); prepSeconds is whole seconds (truncated); `listAgentPrintJobs` without the device headers is 400 (required header), not 401; the "Order ready" toast shows "#n - Table t" under its title; the Done screen cards are found by `data-kot-id`.
+- Product: BUG-1-014 (Medium, frontend): a tap after Undo can be lost.
+
+Re-verify 2026-12-08 (frontend fix for BUG-1-014, backend unchanged): P1-KDS-02-T22 10 of 10 with `--repeat-each=10`; Tier 1 smoke 273 / 273; kitchen-ui 10 / 10.
+
+QA tooling for M1.3: the generator already reads list permissions (any-of) and ignores `x-device-auth` operations for role cases (PUBLIC); the unit test now expects exactly 29 `x-terminal: REQUIRED` operations (19 order + 10 kitchen / print queue) and that `createTestPrint`, `ackPrintJob`, `listAgentPrintJobs` are not terminal-bound. QA unit tests: 53 pass. Counts: kitchen 32, printing 17, kitchen-ui 9 (+1 serial UI), serial API 2, smoke +2 (smoke project now 271 with the generated SMOKE-SESSION cases).
+
+### M1.3 change requests CR-1 to CR-4 (m1.3-scope §9, client decisions #10 / #11) — planned 2026-12-08
+
+Planned from the scope text; **written 2026-12-09 from contract 0.6.0** (`tokenNo` removed from the takeaway input, a typed token is ignored, not refused; `counterItem` on menu items, POS items, order lines, custom items). **Run 2026-12-09** on the CR build (own stack). Specs: `orders-types.spec.ts` (CR-1), `counter-items.spec.ts` (CR-3), `import.spec.ts` (station C), `kitchen-ui.spec.ts` (CR-2), `serial.spec.ts` (concurrent tokens, next-day token 1, CR-4 timer and old-day tag).
+
+| Test id | Test | Level | Auto | Status |
+|---|---|---|---|---|
+| P1-TKW-01-T30 / T31 | a takeaway without name, with an empty or no takeaway object, gets a server token; the next one gets the next number | API | A | **Pass** |
+| P1-TKW-01-T37 | 20 concurrent takeaway creates give 20 consecutive tokens (no gap, no duplicate) | API (serial) | A | **Pass** |
+| P1-TKW-01-T32 | the token restarts at 1 on the next business day (in P1-ORD-06-T12, test clock) | API (serial) | A | **Pass** |
+| P1-TKW-01-T33 | a typed `tokenNo` is ignored on create and update (contract 0.6.0: the server token is kept); `takeawayName` optional | API | A | **Pass** |
+| P1-TKW-01-T34 / T39 | the token shows on the open-orders summary; updating a takeaway without the name clears the name, the token stays | API | A | **Pass** |
+| P1-TKW-01-T38 | the token on a real KOT ("Token n") | API | A | Deferred (M1.4: a takeaway, also a credit takeaway, is sent only after payment; payload unit-tested by backend-dev) |
+| P1-TKW-01-T41 / P1-MENU-07-T36 | POS: token in the open-orders list (`pos-order-row-token-{n}`); a counter line is marked "from counter" (`cart-line-counter-{n}`) and makes no ticket | E2E | A | **Pass** |
+| P1-TKW-01-T35 | idempotent create with the same key returns the same token | API | A | **Pass** |
+| P1-TKW-01-T36 | a CREDIT order served TAKEAWAY gets a token; dine-in and delivery have none | API | A | **Pass** |
+| P1-TKW-01-T40 | POS: New takeaway needs no name or token; the token shows on the order screen; Send not offered (P1-TKW-01-T20 rewritten) | E2E | A | **Pass** |
+| P1-MENU-07-T30 | "Counter item (no kitchen)": an item can be saved without a station when it is a counter item; a kitchen item still needs exactly one station (P1-MENU-07 now "every kitchen item") | API | A | **Pass** |
+| P1-MENU-07-T31 | a counter item with a station is 422 on stationId; an item can switch kitchen ↔ counter (T34); the POS menu marks counter items (T35) | API | A | **Pass** |
+| P1-KOT-01-T30 | sending an order with kitchen and counter lines: KOTs only for the kitchen lines; counter lines are SENT with no KOT, shown as "from counter" | API | A | **Pass** |
+| P1-KDS-03-T30 | counter lines do not hold back ORDER_READY / `kitchenReady` | API | A | **Pass** |
+| P1-ORD-09-T30 | a dine-in order with only counter items is SERVED on send (no KOT, no ORDER_READY); delivery counter-only READY (ASSIGNED with a rider, T31); counter-only send to an order with KOTs keeps its status (T32) | API | A | **Pass** |
+| P1-ORD-05-T30 | a custom item can be a counter item; station + counter, or neither, is 422 on customItem.kitchenStationId | API | A | **Pass** |
+| P1-IMP-01-T30 | import: `station` = `C` makes a counter item; a re-import keeps it; other unknown station values still error | API | A | **Pass** |
+| P1-MENU-07-T32 | admin menu editor: "Counter item" switch hides / clears the station | E2E | A | **Pass** |
+| P1-MENU-07-T33 | dev seed: Bottled water and Soft drink are counter items (dev profile only) | M | M | **Pass** |
+| P1-KDS-01-T30 | KDS tickets are all the same size; a long ticket scrolls inside the card with "N more items" (`kds-more-{kotNo}`); header and big button stay visible; 4 cards per row, 2 rows in 800 px (T31) | E2E | A | **Pass** |
+| P1-KDS-05-T30 | timer format: `mm:ss` under 1 h, `1 h 05 m` under 24 h, `3 d` beyond (seconds test clock) | E2E (serial) | A | **Pass** |
+| P1-KDS-05-T31 | a ticket from an earlier business day shows the old-day tag (`kds-old-{kotNo}`, "Yesterday" or a date) | E2E (serial) | A | **Pass** |
+| DEV-T01 | dev-only terminal picker (`dev-terminal-*`) never in a production build | Build check | M | Deferred: grep the release build in M1.6 (fixme placeholder in serial.spec) |
+
+Existing tests to change when 0.6.0 lands: every takeaway create that sends `tokenNo` or relies on name-or-token (orders.spec P1-ORD-01/06/10, orders-types P1-TKW-01-T01..T05, orders-state takeaway states, serial P1-ORD-06-T10, orders-ui takeaway / hold / open-orders tests, kitchen-ui, Tier 1 smoke); `newTakeaway` and the order helpers in `utils/orders-api.ts`; menu / import tests that assume every item has a station (P1-MENU-07, P1-IMP-01).
+
+Results 2026-12-09 (CR build, backend rebuilt from the working tree, frontend wired): CR specs + orders-ui + kitchen-ui 128 (123 pass, 4 `fixme`, 1 test mistake fixed: the long ticket must be scrolled into view first); serial 17 (12 pass, 3 `fixme`, 2 test mistakes fixed: a clock jump of more than 12 h ends the kitchen screen's session, so the timer and old-day checks open a fresh screen after each jump); Tier 1 smoke 273 / 273; orders, customers-riders, kitchen, printing, counter-items, permission matrix 2046 (2020 pass, 21 `fixme`, 4 skipped, 1 flaky matrix case passing on retry). No product bug found. Counter-only dine-in: SERVED with `kitchenReady` false; delivery counter-only: READY with `kitchenReady` true, no ORDER_READY (asserted). The KDS grid size is one constant (`KDS_GRID` in `utils/kitchen-api.ts`) in case the owner picks one taller row.
+
+### Open questions for M1.3
+| # | Question | Req |
+|---|---|---|
+| Q51 | KDS and POS alert test ids are PROPOSED (`TID.kds`, `TID.posAlerts` in `pages/testids.ts`); the frontend reports the real ones.  | P1-KDS-*, P1-BILL-05 | Answered 2026-12-03: the frontend ids are in `TID.kds` / `TID.posAlerts`; kitchen-ui and the serial banner test use them (order ready = the shared toast plus the Ready (n) list; sound prompts dismissed via pos-sound-enable / kds-sound-enable).
+| Q52 | The test clock (`POST /test/clock/advance`) moves in whole minutes. The 30 s heartbeat, 10 s undo and 60 s stuck-job windows are tested in real time (slow, serial). A seconds-level hook (e.g. `{"seconds": 29}`) would allow exact 29 s / 31 s and 9 s / 11 s checks and the late-ticket highlight (P1-KDS-05-T20). Does the heartbeat scheduler read the same clock? Answered (lead 2026-12-01): yes, backend-dev adds a seconds-level test clock read by the heartbeat scheduler, undo window, stuck-job timeout and waiting-time highlight; the tests switch to exact edges when the body shape is reported (one real-time heartbeat test stays in serial). | P1-KDS-02, 05, 06, P1-BILL-05 |
+| Q53 | Can a manager or owner on a POS terminal step any station's KOT (KDS_OPERATE, not bound to a station)? P1-KDS-01-T15 assumes yes. Answered: no. Stepping needs the Kitchen terminal of that station; manager / owner elsewhere read all and get 403 on step / undo (P1-KDS-01-T15 changed). | P1-KDS-02 |
+| Q54 | `listKots` without `stationId` from a POS terminal (cashier, KDS_VIEW_ALL): all stations or 422? Tests always pass `stationId` there. Answered: own station on a Kitchen terminal, all stations elsewhere with KDS_VIEW_ALL (P1-KDS-01-T16). | P1-KDS-01 |
+| Q55 | The test receipt text: which words exactly? P1-BILL-07-T10 looks for restaurant name, "bill", "order", "cashier", "subtotal", "service charge", "total", "change" (case-insensitive). Answered: TEST RECEIPT, the restaurant name, the terminal name and the date / time only (P1-BILL-07-T10 changed). | P1-BILL-07 |
 
 ## M1.4 Billing, discounts, cancellations
 _Placeholder: P1-BILL-01..07, P1-DISC-01..08, P1-CAN-01..06, P1-SET-02-T04._

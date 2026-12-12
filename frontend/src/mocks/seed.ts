@@ -51,6 +51,11 @@ export const PERMISSIONS: Permission[] = [
   },
   { code: 'ORDER_CREATE', module: 'ORDERS', description: 'Create orders of all types' },
   { code: 'ORDER_VIEW', module: 'ORDERS', description: 'View orders' },
+  {
+    code: 'ORDER_CREATE_NON_DINE_IN',
+    module: 'ORDERS',
+    description: 'Create takeaway, delivery and credit orders (with ORDER_CREATE)',
+  },
   { code: 'ORDER_CUSTOM_ITEM', module: 'ORDERS', description: 'Add custom items not on the menu' },
   { code: 'ORDER_TABLE_OPS', module: 'ORDERS', description: 'Move, merge and split table orders' },
   {
@@ -107,6 +112,7 @@ const ALL: PermissionCode[] = PERMISSIONS.map((p) => p.code)
 
 const MANAGER: PermissionCode[] = [
   'LOGIN_ANY_DEVICE',
+  'ORDER_CREATE_NON_DINE_IN',
   'MENU_AVAILABILITY',
   'FLOOR_MANAGE',
   'ORDER_CREATE',
@@ -139,6 +145,7 @@ const MANAGER: PermissionCode[] = [
 ]
 
 const CASHIER: PermissionCode[] = [
+  'ORDER_CREATE_NON_DINE_IN',
   'MENU_AVAILABILITY',
   'ORDER_CREATE',
   'ORDER_VIEW',

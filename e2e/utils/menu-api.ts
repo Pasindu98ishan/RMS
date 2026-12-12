@@ -73,18 +73,20 @@ export interface ItemOpts {
   foreignPrice?: string | null;
   active?: boolean;
   modifierGroupIds?: string[];
+  /** CR-3: a counter item has no station (contract 0.6.0). */
+  counterItem?: boolean;
 }
 
 export async function createItem(c: ApiClient, o: ItemOpts = {}): Promise<Schemas['MenuItem']> {
   const categoryId = o.categoryId ?? (await createCategory(c)).id;
-  const stationId = o.stationId ?? (await stationByNumber(c, 1)).id;
   const body: Record<string, unknown> = {
     code: o.code ?? uniqueCode(),
     name: o.name ?? uniqueLabel('QA Item'),
     categoryId,
-    stationId,
     localPrice: o.localPrice ?? '500.00',
   };
+  if (o.counterItem) body.counterItem = true;
+  else body.stationId = o.stationId ?? (await stationByNumber(c, 1)).id;
   if (o.foreignPrice !== null) body.foreignPrice = o.foreignPrice ?? '750.00';
   if (o.active !== undefined) body.active = o.active;
   if (o.modifierGroupIds) body.modifierGroupIds = o.modifierGroupIds;
@@ -97,7 +99,8 @@ export function itemUpdate(item: Schemas['MenuItem'], over: Record<string, unkno
     code: item.code,
     name: item.name,
     categoryId: item.categoryId,
-    stationId: item.stationId,
+    stationId: item.stationId, // absent on a counter item
+    counterItem: item.counterItem,
     localPrice: item.localPrice,
     active: item.active,
     modifierGroupIds: item.modifierGroups.map((g) => g.id),

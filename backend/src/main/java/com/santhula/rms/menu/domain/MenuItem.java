@@ -1,6 +1,7 @@
 package com.santhula.rms.menu.domain;
 
 import com.santhula.rms.common.domain.BaseEntity;
+import com.santhula.rms.common.domain.PriceList;
 import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
 import jakarta.persistence.ElementCollection;
@@ -22,7 +23,8 @@ import org.hibernate.annotations.Fetch;
 import org.hibernate.annotations.FetchMode;
 
 /**
- * A menu item: exactly one kitchen station, a LOCAL price and an optional FOREIGN price, and an optional
+ * A menu item: exactly one kitchen station, or none for a counter item (CR-3: the cashier hands it over, no KOT; the
+ * DB check keeps {@code counterItem == (stationId == null)}), a LOCAL price and an optional FOREIGN price, and an optional
  * ordered list of attached modifier groups. Never deleted, only deactivated. `available` = false means
  * sold out today.
  */
@@ -38,8 +40,10 @@ public class MenuItem extends BaseEntity {
     private String name;
     @Column(name = "category_id", nullable = false)
     private UUID categoryId;
-    @Column(name = "kitchen_station_id", nullable = false)
+    @Column(name = "kitchen_station_id")
     private UUID stationId;
+    @Column(name = "counter_item", nullable = false)
+    private boolean counterItem;
     @Column(nullable = false)
     private boolean active = true;
     /**
@@ -74,6 +78,7 @@ public class MenuItem extends BaseEntity {
         this.name = name;
         this.categoryId = categoryId;
         this.stationId = stationId;
+        this.counterItem = stationId == null;
         this.active = active;
     }
 
@@ -89,8 +94,13 @@ public class MenuItem extends BaseEntity {
         return categoryId;
     }
 
+    /** Null on a counter item. */
     public UUID getStationId() {
         return stationId;
+    }
+
+    public boolean isCounterItem() {
+        return counterItem;
     }
 
     public boolean isActive() {
@@ -113,11 +123,13 @@ public class MenuItem extends BaseEntity {
         return modifierGroupIds;
     }
 
+    /** {@code stationId} null makes it a counter item. */
     public void update(String code, String name, UUID categoryId, UUID stationId, boolean active) {
         this.code = code;
         this.name = name;
         this.categoryId = categoryId;
         this.stationId = stationId;
+        this.counterItem = stationId == null;
         this.active = active;
     }
 

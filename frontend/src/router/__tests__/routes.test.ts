@@ -81,3 +81,31 @@ describe('M1.1 route permissions', () => {
     ).toEqual({ path: '/terminal-required', query: { from: '/pos/availability' } })
   })
 })
+
+describe('M1.2 route permissions', () => {
+  it('P1-DEL-01 /admin/riders needs RIDER_LIST_MANAGE and /admin/customers needs CUSTOMER_MANAGE, both in the side menu', () => {
+    expect(child('riders')?.meta?.anyOf).toEqual(['RIDER_LIST_MANAGE'])
+    expect(child('customers')?.meta?.anyOf).toEqual(['CUSTOMER_MANAGE'])
+    expect(child('riders')?.meta?.nav?.label).toBeTruthy()
+    expect(child('customers')?.meta?.nav?.label).toBeTruthy()
+  })
+
+  it('P1-ORD-01 the order screen and the delivery board open for ORDER_VIEW in a terminal session only', () => {
+    const guard = (path: string, sessionType: 'TERMINAL' | 'PERSONAL', perms: PermissionCode[]) =>
+      decideNavigation(router.resolve(path), {
+        authenticated: true,
+        sessionType,
+        terminalType: 'CASHIER_POS',
+        has: (c) => perms.includes(c),
+      })
+    for (const path of ['/pos/order/abc', '/pos/delivery', '/pos/orders']) {
+      expect(
+        router.resolve(path).matched.map((m) => m.path),
+        path,
+      ).toEqual(['/pos', expect.stringContaining('/pos/')])
+      expect(guard(path, 'TERMINAL', ['ORDER_VIEW']), path).toBe(true)
+      expect(guard(path, 'TERMINAL', []), path).toMatchObject({ path: '/forbidden' })
+      expect(guard(path, 'PERSONAL', ['ORDER_VIEW']), path).toMatchObject({ path: '/terminal-required' })
+    }
+  })
+})

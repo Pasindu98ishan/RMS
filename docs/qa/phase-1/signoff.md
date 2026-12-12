@@ -203,10 +203,79 @@ The flaky case is P1-MENU-02-T22 (items screen filters): it failed in the loaded
 The change meets its gate on code and test criteria: **YES.** One Low bug (BUG-1-009) is open. Staging is still outstanding, as for M1.0 and M1.1.
 
 ## M1.2 Orders
-_Not started._
+
+Date: 2026-11-30 (final verification, second build)      QA: qa-engineer      Build: backend jar built from the `backend/` working tree of 2026-11-30 21:00 in an isolated copy (migrations up to V11) · frontend Vite dev server wired to it · contract v0.4.0
+Environment: local QA stack only (own backend :8082, database `rms_e2e`, frontend :3001). **Not deployed to staging.**
+Run scope: Tier 2 for M1.2: all order, customer and rider API specs, the permission matrix (terminal and personal sessions, approver PINs), the serial numbering tests, the UI specs (orders-ui, auth-personal-ui, menu-ui, UI route matrix), Tier 1 smoke, and the P1-NFR-01 latency measurement.
+
+### Exit-gate checklist
+- [x] Every M requirement of M1.2 has a passing automated test (test-plan.md "M1.2 Orders"); rows that need the kitchen, billing or day-end are deferred to M1.3 / M1.4 / M1.5 (10 `fixme`)
+- [x] No open Critical or High bug (BUG-1-011 High: Verified)
+- [x] Permission matrix green: 947 terminal-session cases, 515 personal-session cases (38 TERMINAL_REQUIRED, one per order operation for owner and manager), 8 approver-PIN cases; kitchen, rider, inventory, HR reach no order operation; Reception creates dine-in only
+- [x] State machines: every action in every reachable state of every order type (180 attempts, 15 state checks): legal 2xx, illegal 409 with a plain message, UI shows only `allowedActions`
+- [x] 50 concurrent creates give 50 consecutive order numbers; 10 parallel sends give 10 consecutive KOT numbers; same Idempotency-Key gives one order; merge, split and move keep totals and KOT history and are audited
+- [x] Table status updates on a second POS (STOMP `/topic/pos.orders` and UI) within 3 s; a kitchen user's SUBSCRIBE is refused
+- [x] P1-NFR-01 order save and KOT under 3 s on the local stack: API p95 under 400 ms, browser 0.4 to 0.6 s
+- [x] Backend (95 unit + 273 integration) and frontend suites reported green by the lead; not re-run by QA this round
+- [ ] Deployed to staging; P1-NFR-01 measured on staging: not done
+- [x] No open bug (BUG-1-009, 010, 011, 012, 013 all Verified)
+
+### Results (final build, 2026-11-30)
+| Area | Tests | Pass | Expected-fail (bug) | Deferred | Flaky |
+|---|---|---|---|---|---|
+| Tier 1 smoke | 237 | 237 | 0 | 0 | 0 |
+| API: orders, customers-riders, auth, permission matrix (terminal and personal sessions, approver PINs) | 1840 | 1828 | 0 | 10 `fixme` (M1.3 to M1.5), 2 public skipped | 0 |
+| UI: orders-ui, auth-personal-ui, UI route matrix | 195 | 195 | 0 | 0 | 0 |
+| Earlier on the previous build: UI incl. menu-ui 221 (220 + the BUG-1-012 expected failure), serial numbering 3 of 4 (1 deferred), P1-NFR-01 latency 2 of 2 | | | | | |
+
+### Open bugs
+None. Closed in this milestone: BUG-1-009 (Low), 010 (Low, contract), 011 (High), 012 (Medium), 013 (Low), all Verified.
+
+### Not tested
+- Kitchen-driven states (READY, ASSIGNED, PICKED_UP, DELIVERED), automatic SERVED: M1.3. Payment, bills, takeaway pay-then-send, BILL_PRINTED colour: M1.4. CLOSED business day, held orders in day-end: M1.5.
+- Search speed on a 300-item menu in the POS (P1-ORD-03), table-operation and price-list dialogs in the UI (API-covered), real touch devices, staging.
+
+### Re-run after the /pos layout change (2026-11-30)
+The owner asked for a simpler /pos home; the lead changed `frontend/` (compact order cards, held list above the open list, new full-screen /pos/orders with search, type and status chips). Backend unchanged. Results: Tier 1 smoke 237 / 237; UI specs (orders-ui, auth-personal-ui, UI route matrix with the new /pos/orders route) 209 / 209, including 6 new tests for /pos/orders; BUG-1-012 and BUG-1-013 re-verified on the new layout. One test fix (route count constant). No new bug.
+
+### Verdict
+Meets exit gate (code and test criteria): **YES.** No Critical, High, Medium or Low bug is open; every M1.2 requirement has a passing test except the rows deferred to M1.3 to M1.5. Outstanding for the formal gate: staging deploy and the P1-NFR-01 measurement there.
 
 ## M1.3 Kitchen & printing
-_Not started._
+
+Date: 2026-12-07      QA: qa-engineer      Build: backend jar built from the `backend/` working tree (contract 0.5.0, migrations to V12) in an isolated copy · frontend Vite dev server (wired, restyled KDS) · test profile with the seconds clock and `/test/monitors/run`
+Environment: local QA stack only (own backend :8082, database `rms_e2e`, frontend :3001). **Not deployed to staging.**
+
+### Exit-gate checklist
+- [x] Every M1.3 requirement (P1-KOT-01/02/03, P1-KDS-01..08, P1-BILL-05 platform part, P1-BILL-07 test layout, P1-ORD-09 kitchen statuses) has a passing test, except the rows deferred to M1.4 (cancelled lines after send, takeaway after payment)
+- [x] 3 stations → 3 KOTs, each station sees only its own; Kitchen 1 cannot read, list, step or subscribe to Kitchen 2 (403 / STOMP ERROR)
+- [x] ORDER_READY only after the last station READY, once; delivery PREPARING → READY → ASSIGNED → PICKED_UP → DELIVERED; dine-in SERVED after the last handover
+- [x] KOT on the screen within 3 s of Send (two browser contexts)
+- [x] Offline after 30 s without a heartbeat (exact 29 s / 31 s with the seconds clock); POS banner and K3 status OFFLINE; STATION_ONLINE on the next heartbeat
+- [x] Undo within 10 s works, refused after (exact 9 s / 11 s)
+- [x] Print queue: test receipt (48 columns, cut, drawer kick, TEST RECEIPT / restaurant / terminal / date), agent identity (ADR-009: own jobs only, 401 AGENT_UNAUTHORIZED, 403 other terminal), idempotent ack, PRINTED never back to FAILED, retry, 60 s stuck rule, POS "Receipt not printed" banner, admin test print
+- [x] Permission matrix covers the new operations; Cashier and Reception cannot step; personal session 403 TERMINAL_REQUIRED on every terminal-bound operation
+- [x] Print agent: 8 / 8 unit tests pass (ESC/POS rendering, drawer kick, printed-id memory / no reprint after restart, reconnect), reported by backend-dev and re-run by QA on 2026-12-09 in an isolated copy (`../backend/mvnw -f pom.xml verify` in `print-agent/`: Tests run 8, Failures 0). Real printer and real tablet in M1.6
+- [ ] Real-time scheduler (schedulers off in the test profile): manual on staging / UAT
+- [x] No open bug (BUG-1-014 Verified 2026-12-08)
+- [ ] Deployed to staging: not done
+
+### Results
+| Area | Tests | Pass | Expected-fail | `fixme` / skipped | Flaky |
+|---|---|---|---|---|---|
+| Tier 1 smoke | 273 | 273 | 0 | 0 | 0 |
+| API: kitchen, printing, orders, permission matrix | 2015 | 2014 | 0 | 20 / 4 | 1 |
+| Serial (clock windows, numbering, latency) | 13 | 11 | 0 | 2 | 0 |
+| UI: kitchen-ui, orders-ui, UI route matrix, auth-personal-ui | 219 | 218 + P1-KDS-02-T22 after the fix (10 of 10) | 0 | 0 | 0 |
+
+### Open bugs
+None. BUG-1-014 (Medium, frontend) Verified 2026-12-08: P1-KDS-02-T22 10 of 10 with `--repeat-each=10`; Tier 1 smoke 273 / 273 and kitchen-ui 10 / 10 on the same build.
+
+### Owner change requests CR-1 to CR-4 (2026-12-09)
+Built in M1.3 (m1.3-scope §9, client decisions #10 / #11, contract 0.6.0). Tested on the CR build: automatic takeaway token (per day, gap-free under 20 concurrent creates, restarts at 1 the next day, typed token ignored, name optional), counter items (no station, no KOT, never hold back Order ready, dine-in counter-only SERVED, delivery counter-only READY, custom counter items, import station C), fixed-size kitchen tickets with inner scroll and "N more items", timer `mm:ss` / `1 h 05 m` / `3 d` and the old-day tag. All pass; no product bug. Token on a real KOT is M1.4 (takeaway sent after payment); the dev terminal picker absence from the release build is checked in M1.6. Regression on the same build: Tier 1 smoke 273 / 273; orders + kitchen + printing + counter items + permission matrix 2020 pass, 0 fail (1 flaky); orders-ui and kitchen-ui green.
+
+### Verdict
+Meets exit gate (code and test criteria): **YES.** No open bug. Outstanding for the formal gate: staging (real-time scheduler check), real printer / tablet in M1.6, the change requests CR-1 to CR-4 pass (see above).
 
 ## M1.4 Billing, discounts, cancellations
 _Not started._

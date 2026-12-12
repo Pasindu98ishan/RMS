@@ -54,6 +54,25 @@ public abstract class BaseEntity implements Persistable<UUID> {
         return version == null;
     }
 
+    /**
+     * A fixed id for a row that is not saved yet. Only the dev seed uses it (DevTerminals: terminals with ids the dev
+     * frontend knows); everything else keeps the random id.
+     */
+    protected void useFixedId(UUID fixedId) {
+        if (!isNew()) {
+            throw new IllegalStateException("The id of a saved row cannot change");
+        }
+        this.id = fixedId;
+    }
+
+    /**
+     * Marks the row changed even when no own column changed (an aggregate whose children changed), so the version
+     * goes up on the next flush. The auditing listener then sets the real update time.
+     */
+    protected void touch() {
+        this.updatedAt = Instant.now();
+    }
+
     public Integer getVersion() {
         return version;
     }

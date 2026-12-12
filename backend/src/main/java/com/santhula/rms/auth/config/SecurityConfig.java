@@ -46,7 +46,10 @@ public class SecurityConfig {
             new AntPathRequestMatcher(API + "/auth/login", HttpMethod.POST.name()),
             new AntPathRequestMatcher(API + "/auth/refresh", HttpMethod.POST.name()),
             new AntPathRequestMatcher(API + "/terminals", HttpMethod.POST.name()),
-            new AntPathRequestMatcher(API + "/terminals/setup-options", HttpMethod.POST.name()));
+            new AntPathRequestMatcher(API + "/terminals/setup-options", HttpMethod.POST.name()),
+            // The print agent (ADR-009): no bearer token, it proves X-Terminal-Id + X-Device-Token in the controller.
+            new AntPathRequestMatcher(API + "/print-jobs/*/ack", HttpMethod.POST.name()),
+            new AntPathRequestMatcher(API + "/print-agent/jobs", HttpMethod.GET.name()));
 
     @Bean
     SecurityFilterChain securityFilterChain(HttpSecurity http, ProblemWriter problems, RmsProperties properties) throws Exception {

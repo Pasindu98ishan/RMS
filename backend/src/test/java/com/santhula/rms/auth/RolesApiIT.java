@@ -42,7 +42,7 @@ class RolesApiIT extends IntegrationTestBase {
         List<String> names = new ArrayList<>();
         roles.forEach(r -> names.add(r.get("name").asText()));
         assertThat(names.subList(0, 8)).containsExactly("Owner", "Manager", "Cashier", "Receptionist", "Kitchen", "Rider", "Inventory", "HR");
-        assertThat(roles.get(0).get("permissionCount").asInt()).isEqualTo(38);
+        assertThat(roles.get(0).get("permissionCount").asInt()).isEqualTo(39);
         assertThat(roles.get(0).get("userCount").asInt()).isGreaterThanOrEqualTo(1);
         assertThat(roles.get(0).get("system").asBoolean()).isTrue();
         doGet(manager, "/roles").andExpect(forbidden());
@@ -51,11 +51,12 @@ class RolesApiIT extends IntegrationTestBase {
     @Test
     void P1_RBAC_01_seededGrantsMatchThePermissionMatrix() throws Exception {
         doGet(owner, "/roles/" + SystemRole.CASHIER.id())
-                .andExpect(jsonPath("$.permissionCodes.length()").value(16))
-                .andExpect(jsonPath("$.permissionCodes", Matchers.hasItems("BILL_PAY", "DISCOUNT_STAFF", "KDS_VIEW_ALL", "SHIFT_OPERATE")))
+                .andExpect(jsonPath("$.permissionCodes.length()").value(17))
+                .andExpect(jsonPath("$.permissionCodes", Matchers.hasItems("BILL_PAY", "DISCOUNT_STAFF", "KDS_VIEW_ALL", "SHIFT_OPERATE",
+                        "ORDER_CREATE_NON_DINE_IN")))
                 .andExpect(jsonPath("$.permissionCodes", Matchers.not(Matchers.hasItems("BILL_VOID", "REFUND", "USER_MANAGE"))));
         doGet(owner, "/roles/" + SystemRole.MANAGER.id())
-                .andExpect(jsonPath("$.permissionCodes.length()").value(30))
+                .andExpect(jsonPath("$.permissionCodes.length()").value(31))
                 .andExpect(jsonPath("$.permissionCodes", Matchers.hasItems("BILL_VOID", "REFUND", "DAY_END", "SHIFT_APPROVE")))
                 .andExpect(jsonPath("$.permissionCodes", Matchers.not(Matchers.hasItems("DISCOUNT_OWNER", "SETTINGS_MANAGE", "AUDIT_VIEW"))));
         doGet(owner, "/roles/" + SystemRole.RECEPTIONIST.id()).andExpect(jsonPath("$.permissionCodes.length()").value(13));
@@ -164,10 +165,10 @@ class RolesApiIT extends IntegrationTestBase {
     }
 
     @Test
-    void listPermissions_all38_groupedByModule_403() throws Exception {
+    void listPermissions_all39_groupedByModule_403() throws Exception {
         doGet(owner, "/permissions")
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(38))
+                .andExpect(jsonPath("$.length()").value(39))
                 .andExpect(jsonPath("$[0].code").value("USER_MANAGE"))
                 .andExpect(jsonPath("$[0].module").value("ADMIN"))
                 .andExpect(jsonPath("$[0].description").isNotEmpty());

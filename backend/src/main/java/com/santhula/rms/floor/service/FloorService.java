@@ -1,5 +1,9 @@
 package com.santhula.rms.floor.service;
 
+import org.springframework.transaction.annotation.Propagation;
+import java.util.stream.Collectors;
+import java.util.Optional;
+import java.util.Collection;
 import com.santhula.rms.audit.service.AuditAction;
 import com.santhula.rms.audit.service.AuditRecord;
 import com.santhula.rms.audit.service.AuditService;
@@ -56,6 +60,43 @@ public class FloorService {
                 .filter(t -> section == null || t.getSection().equalsIgnoreCase(section))
                 .sorted(ORDER)
                 .toList();
+    }
+
+    /** What other modules may know about a table. */
+    public record TableInfo(UUID id, String number, boolean active) {
+    }
+
+    /** Active tables in floor-plan order (section, then natural number), for the live table status (P1-DIN-04). */
+    @Transactional(readOnly = true)
+    public List<TableInfo> activeTables() {
+        return list(true, null).stream().map(FloorService::info).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<TableInfo> tableInfo(UUID id) {
+        return tables.findById(id).map(FloorService::info);
+    }
+
+    /** Numbers of the given tables (ids that do not exist are left out). */
+    @Transactional(readOnly = true)
+    public Map<UUID, String> numbers(Collection<UUID> ids) {
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        return tables.findAllById(ids).stream().collect(Collectors.toMap(DiningTable::getId, DiningTable::getNumber, (a, b) -> a));
+    }
+
+    /**
+     * Locks the table row until the caller's transaction ends, so two terminals cannot both find the same table
+     * free and open an order on it (m1.2-scope.md §3.12). Must run inside the caller's transaction.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Optional<TableInfo> lockTable(UUID id) {
+        return tables.findByIdForUpdate(id).map(FloorService::info);
+    }
+
+    private static TableInfo info(DiningTable t) {
+        return new TableInfo(t.getId(), t.getNumber(), t.isActive());
     }
 
     @Transactional(readOnly = true)

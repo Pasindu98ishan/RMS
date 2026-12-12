@@ -141,7 +141,7 @@ class TerminalRequiredTest {
         }
     }
 
-    /** Contract side: whatever the bundle marks is exactly what the server enforces (today: nothing). */
+    /** Contract side: whatever the bundle marks is exactly what the server enforces (from M1.2: the orders operations). */
     @Test
     @SuppressWarnings("unchecked")
     void ADR008_everyMarkedOperationOfTheContract_isEnforced() throws Exception {
@@ -160,7 +160,15 @@ class TerminalRequiredTest {
         new OperationPermissions().all().values().stream().filter(OperationPermissions.Rule::terminalRequired)
                 .forEach(r -> enforced.add(r.operationId()));
         assertThat(enforced).isEqualTo(marked);
-        // M1.0 / M1.1 mark nothing (ADR-008 #3); M1.2 marks orders, payments, shifts and the kitchen screens.
-        assertThat(marked).isEmpty();
+        // M1.0 / M1.1 mark nothing (ADR-008 #3). M1.2 marks every orders operation (m1.2-scope.md §3.1);
+        // payments, shifts and the kitchen screens follow in M1.3-M1.5.
+        assertThat(marked).containsExactlyInAnyOrder(
+                "listOrders", "createOrder", "getOrder", "updateOrder", "addOrderLine", "updateOrderLine",
+                "removeOrderLine", "changeOrderPriceList", "sendOrderToKitchen", "markOrderServed", "holdOrder",
+                "recallOrder", "moveOrderTable", "mergeOrders", "splitOrder", "assignRider", "markOrderPickedUp",
+                "markOrderDelivered", "getTableStatuses",
+                // M1.3: the kitchen screen and the POS print list (ack, the agent queue and the test print are not terminal sessions)
+                "listKots", "listDoneKots", "getKot", "updateKotStatus", "undoKotStatus", "resendKot", "kitchenHeartbeat",
+                "getStationStatuses", "listPrintJobs", "retryPrintJob");
     }
 }

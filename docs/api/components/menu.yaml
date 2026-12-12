@@ -135,6 +135,11 @@ components:
           description: Version from the last GET.
 
     # ------------------------------------------------------------------ menu items
+    PriceList:
+      type: string
+      description: Which price an order uses (P1-MENU-04). LOCAL is the default; FOREIGN uses each item's foreign price.
+      enum: [LOCAL, FOREIGN]
+      default: LOCAL
     ItemCode:
       type: string
       description: Unique item code used for POS search. 1-20 characters, upper-case letters, digits and dash.
@@ -153,7 +158,7 @@ components:
     MenuItemSummary:
       type: object
       description: One row of the item list.
-      required: [id, code, name, categoryId, categoryName, stationId, stationName, localPrice, active, available, modifierGroupCount, version]
+      required: [id, code, name, categoryId, categoryName, counterItem, localPrice, active, available, modifierGroupCount, version]
       properties:
         id:
           type: string
@@ -168,11 +173,15 @@ components:
           format: uuid
         categoryName:
           type: string
+        counterItem:
+          $ref: '#/components/schemas/CounterItem'
         stationId:
           type: string
           format: uuid
+          description: Absent on a counter item.
         stationName:
           type: string
+          description: Present with stationId.
         localPrice:
           $ref: './common.yaml#/components/schemas/Money'
         foreignPrice:
@@ -187,9 +196,15 @@ components:
           minimum: 0
         version:
           type: integer
+    CounterItem:
+      type: boolean
+      description: >-
+        Counter item (no kitchen), CR-3 / client decision 11: the item has no kitchen station, makes no KOT and never
+        holds back "Order ready"; the cashier hands it over (bottled water, soft drinks). False for kitchen items, which
+        have exactly one station (P1-MENU-07).
     MenuItem:
       type: object
-      required: [id, code, name, categoryId, categoryName, stationId, stationName, localPrice, active, available, modifierGroups, version, createdAt, updatedAt]
+      required: [id, code, name, categoryId, categoryName, counterItem, localPrice, active, available, modifierGroups, version, createdAt, updatedAt]
       properties:
         id:
           type: string
@@ -203,12 +218,15 @@ components:
           format: uuid
         categoryName:
           type: string
+        counterItem:
+          $ref: '#/components/schemas/CounterItem'
         stationId:
           type: string
           format: uuid
-          description: The one kitchen station that prepares this item (P1-MENU-02).
+          description: The one kitchen station that prepares this item (P1-MENU-02). Absent on a counter item.
         stationName:
           type: string
+          description: Present with stationId.
         localPrice:
           $ref: './common.yaml#/components/schemas/Money'
         foreignPrice:
@@ -242,7 +260,7 @@ components:
                 $ref: '#/components/schemas/MenuItemSummary'
     CreateMenuItemRequest:
       type: object
-      required: [code, name, categoryId, stationId, localPrice]
+      required: [code, name, categoryId, localPrice]
       properties:
         code:
           $ref: '#/components/schemas/ItemCode'
@@ -253,10 +271,15 @@ components:
         categoryId:
           type: string
           format: uuid
+        counterItem:
+          type: boolean
+          description: Defaults to false. See CounterItem.
         stationId:
           type: string
           format: uuid
-          description: 'Required: an item cannot be saved without exactly one station (422 otherwise).'
+          description: >-
+            Required unless counterItem is true: a kitchen item has exactly one active station (422 otherwise). Not
+            allowed on a counter item (422 on stationId).
         localPrice:
           $ref: './common.yaml#/components/schemas/Money'
         foreignPrice:
@@ -273,7 +296,7 @@ components:
             format: uuid
     UpdateMenuItemRequest:
       type: object
-      required: [code, name, categoryId, stationId, localPrice, active, version]
+      required: [code, name, categoryId, localPrice, active, version]
       properties:
         code:
           $ref: '#/components/schemas/ItemCode'
@@ -284,9 +307,13 @@ components:
         categoryId:
           type: string
           format: uuid
+        counterItem:
+          type: boolean
+          description: Full replacement like the rest; omitted = false. See CounterItem.
         stationId:
           type: string
           format: uuid
+          description: Same rule as on create (required unless counterItem, not allowed with it).
         localPrice:
           $ref: './common.yaml#/components/schemas/Money'
         foreignPrice:
@@ -494,7 +521,7 @@ components:
             $ref: '#/components/schemas/PosModifierOption'
     PosMenuItem:
       type: object
-      required: [id, code, name, stationId, localPrice, available, modifierGroupIds]
+      required: [id, code, name, counterItem, localPrice, available, modifierGroupIds]
       properties:
         id:
           type: string
@@ -503,9 +530,12 @@ components:
           $ref: '#/components/schemas/ItemCode'
         name:
           type: string
+        counterItem:
+          $ref: '#/components/schemas/CounterItem'
         stationId:
           type: string
           format: uuid
+          description: Absent on a counter item.
         localPrice:
           $ref: './common.yaml#/components/schemas/Money'
         foreignPrice:

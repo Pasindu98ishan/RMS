@@ -44,7 +44,6 @@ test.describe('P1-AUTH-01 login and lockout', { tag: '@api' }, () => {
   });
 
   test('P1-AUTH-01-T04 missing username, password or deviceToken returns 422 VALIDATION_FAILED with field errors', async ({ api, terminal }) => {
-    test.fail(true, 'BUG-1-009: with the X-Terminal-Id header and an empty body, fieldErrors list username and password but not deviceToken');
     const dev = api.withTerminal(terminal('CASHIER_POS'));
     const res = await dev.post(EP.login, { body: {} });
     const problem = await expectProblem(res, 422, 'VALIDATION_FAILED');

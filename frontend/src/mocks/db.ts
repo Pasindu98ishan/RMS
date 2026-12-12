@@ -26,6 +26,10 @@ import {
   type MockStation,
   type MockTable,
 } from './seedCatalog'
+import type { Customer, PrintJob, Rider, StationConnection } from '@/api/types'
+import type { KotMeta } from './kitchenEngine'
+import type { MockOrder } from './orderEngine'
+import { seedCustomers, seedOrders, seedRiders } from './seedOrders'
 import {
   KITCHEN_STATION_IDS,
   seedAudit,
@@ -39,7 +43,7 @@ import {
 } from './seed'
 
 // Bump when the mock data shape changes, so stale state in localStorage is not reused.
-const KEY = 'rms.mockdb.v4'
+const KEY = 'rms.mockdb.v7'
 export const ACCESS_TTL_SECONDS = 900
 export const REFRESH_TTL_SECONDS = 12 * 3600
 
@@ -66,7 +70,25 @@ export interface MockDb {
   reasons: MockReason[]
   /** M1.1 setting: sold-out resets at the start of each business day. */
   menuSettings: { resetAvailabilityDaily: boolean; version: number; updatedAt: string }
+  // ---- M1.2
+  riders: Rider[]
+  customers: Customer[]
+  orders: MockOrder[]
+  /** Gap-free numbers per business date: ORDER:<date> / KOT:<date> -> next number. */
+  counters: Record<string, number>
+  /** Idempotency-Key -> stored response (create, send, split). */
+  idempotency: Record<string, { op: string; body: string; status: number; response: unknown }>
   audit: AuditEntry[]
+  // ---- M1.3
+  /** Per KOT: step times, undo window, version (the order's Kot carries the status). */
+  kotMeta: Record<string, KotMeta>
+  /** Per station: last heartbeat and the state the scheduler last announced (absent = UNKNOWN). */
+  heartbeats: Record<string, { lastAt: string; connection: Exclude<StationConnection, 'UNKNOWN'> }>
+  /** Station ids whose heartbeat the mock refuses (rmsMock.pauseHeartbeat), to try the offline banner. */
+  heartbeatPaused: Record<string, boolean>
+  printJobs: PrintJob[]
+  /** Terminal ids whose (pretend) printer fails: rmsMock.printerFails(true). */
+  printerFails: Record<string, boolean>
   /** Permissions are frozen into the access token, as in the real JWT (changes apply on refresh). */
   accessTokens: Record<string, MockSession & { refreshToken: string; permissions: string[] }>
   refreshTokens: Record<string, MockSession & { revoked: boolean }>
@@ -76,21 +98,54 @@ function fresh(): MockDb {
   const roles = seedRoles()
   const users = seedUsers(roles)
   const terminals = seedTerminals()
+  const settings = seedSettings()
+  const stations = seedStations(KITCHEN_STATION_IDS)
+  const items = seedItems(KITCHEN_STATION_IDS)
+  const tables = seedTables()
+  const areas = seedAreas()
+  const customers = seedCustomers()
+  const owner = users[0]!
+  const cashierTerminal = terminals[0]!
+  const seeded = seedOrders({
+    items,
+    tables,
+    areas,
+    customers,
+    terminal: { id: cashierTerminal.id, name: cashierTerminal.name },
+    orderingPoint: seedOrderingPoints()[0]!,
+    user: { id: owner.id, username: owner.username, fullName: owner.fullName },
+    serviceCharge: (mode) => settings.serviceCharges.rules.find((r) => r.orderType === mode)?.rate ?? '0.00',
+    now: new Date(),
+  })
+  for (const o of seeded.orders)
+    for (const k of o.kots)
+      k.kitchenStationName = stations.find((s) => s.id === k.kitchenStationId)?.name ?? ''
+  const today = seeded.orders[0]?.businessDate ?? ''
   return {
     roles,
     users,
     terminals,
-    settings: seedSettings(),
-    stations: seedStations(KITCHEN_STATION_IDS),
+    settings,
+    stations,
     orderingPoints: seedOrderingPoints(),
     categories: seedCategories(),
-    items: seedItems(KITCHEN_STATION_IDS),
+    items,
     modifierGroups: seedModifierGroups(),
-    tables: seedTables(),
-    areas: seedAreas(),
+    tables,
+    areas,
+    riders: seedRiders(),
+    customers,
+    orders: seeded.orders,
+    counters: { [`ORDER:${today}`]: seeded.nextOrderNo, [`KOT:${today}`]: seeded.nextKotNo },
+    idempotency: {},
     reasons: seedReasons(),
     menuSettings: { resetAvailabilityDaily: true, version: 1, updatedAt: nowIso() },
     audit: seedAudit(users, terminals, new Date()),
+    kotMeta: {},
+    heartbeats: {},
+    heartbeatPaused: {},
+    printJobs: [],
+    printerFails: {},
     accessTokens: {},
     refreshTokens: {},
   }
@@ -107,6 +162,18 @@ function load(): MockDb {
 }
 
 export const db: MockDb = load()
+
+// Another tab changed the mock data: take it over, so both tabs see the same orders and tables.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key !== KEY || !e.newValue) return
+    try {
+      Object.assign(db, JSON.parse(e.newValue) as MockDb)
+    } catch {
+      /* ignore */
+    }
+  })
+}
 
 export function persist(): void {
   try {
@@ -125,6 +192,14 @@ export function resetDb(): void {
 export function expireAccessTokens(): void {
   for (const t of Object.values(db.accessTokens)) t.expiresAt = 0
   persist()
+}
+
+/** Next gap-free number for ORDER / KOT / TOKEN (takeaway, CR-1) on a business date (mirrors number_counter). */
+export function nextNumber(kind: 'ORDER' | 'KOT' | 'TOKEN', date: string): number {
+  const key = `${kind}:${date}`
+  const n = db.counters[key] ?? 1
+  db.counters[key] = n + 1
+  return n
 }
 
 export function nowIso(): string {

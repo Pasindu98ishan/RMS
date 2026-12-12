@@ -2,6 +2,9 @@
 # modifier groups and the POS menu view. Items, categories and groups are never deleted, only deactivated.
 # Change log (breaking changes are listed here with the date):
 # - 2026-11-22 v0.2.0 added for M1.1. Not breaking.
+# - 2026-12-09 v0.6.0 BREAKING (CR-3, client decision 11): menu items gain the required `counterItem`; `stationId` and
+#   `stationName` are optional in MenuItem, MenuItemSummary and PosMenuItem (absent on a counter item) and `stationId`
+#   is no longer required in CreateMenuItemRequest / UpdateMenuItemRequest (required unless counterItem).
 /kitchen-stations:
   get:
     tags: [menu]

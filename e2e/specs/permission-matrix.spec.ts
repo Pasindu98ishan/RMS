@@ -19,10 +19,11 @@ import { randomUUID } from 'node:crypto';
 import { test, expect } from '../fixtures/test';
 import { UNKNOWN_USER, passwordFor, userFor } from '../fixtures/seed';
 import type { ApiClient } from '../utils/api-client';
-import { findAuditMutations } from '../utils/contract-checks';
+import { KNOWN_CONTRACT_BUGS, findAuditMutations, isKnownContractBug } from '../utils/contract-checks';
 import { env } from '../utils/env';
 import { type Json, isObject } from '../utils/openapi';
 import { type MatrixResult, buildRequest, generatePermissionMatrix } from '../utils/permission-matrix';
+import { KITCHEN_TERMINAL_OPS } from '../utils/kitchen-api';
 import type { RoleKey } from '../utils/role-grants';
 
 const matrix: MatrixResult | null = existsSync(env.openapiBundle) ? generatePermissionMatrix(env.openapiBundle) : null;
@@ -34,10 +35,19 @@ test.describe('Annex A §2 permission matrix (generated)', { tag: '@api' }, () =
   }
 
   test.describe('contract', () => {
-    const errors = matrix.problems.filter((p) => p.severity === 'error');
+    const errors = matrix.problems.filter((p) => p.severity === 'error' && !isKnownContractBug(p));
     test('P1-RBAC-03-T03 every operation declares a known x-permission and consistent security / x-auth / x-approval', () => {
       expect(errors.map((p) => `${p.code}: ${p.message}`)).toEqual([]);
     });
+    test('P1-RBAC-03-T03c every x-approval operation names an approver permission (x-approval-permission or a single x-permission)', () => {
+      expect(matrix.operations.filter((o) => o.approval && !o.approvalPermission).map((o) => o.operationId)).toEqual([]);
+    });
+    for (const k of KNOWN_CONTRACT_BUGS) {
+      test(`P1-RBAC-03-T03b ${k.operation} has no ${k.code} contract problem`, () => {
+        test.fail(true, `${k.bug}: known contract problem`);
+        expect(matrix.problems.filter((p) => p.code === k.code && p.operation === k.operation)).toEqual([]);
+      });
+    }
     test('P1-AUD-02-T01 the contract has no update/delete endpoint for the audit log', () => {
       expect(findAuditMutations(matrix.operations).map((o) => `${o.method.toUpperCase()} ${o.path}`)).toEqual([]);
     });
@@ -83,7 +93,9 @@ test.describe('Annex A §2 permission matrix (generated)', { tag: '@api' }, () =
         } else if (/logout/i.test(op.operationId)) {
           client = await apiAs(c.role); // logout revokes the session, so never the cached one
         } else {
-          client = await bearerFor(c.role, apiAs, api);
+          client = KITCHEN_TERMINAL_OPS.has(op.operationId) && c.expectation !== 'deny'
+            ? await apiAs(c.role, { terminal: 'KITCHEN_1' }) // stepping / heartbeat need a Kitchen terminal (Q53)
+            : await bearerFor(c.role, apiAs, api);
         }
 
         const res = await client.call(plan.method, plan.url, {
@@ -141,10 +153,29 @@ test.describe('Annex A §2 permission matrix (generated)', { tag: '@api' }, () =
     }
   });
 
+  // First x-approval operation: changeOrderPriceList (M1.2). Setup per case: a cashier's dine-in order with one SENT
+  // line (the approval is needed only after send). The caller is the cashier; the approver's PIN goes in `approval`.
   test.describe('approver PIN × approval operation', () => {
-    // M1.0 has no x-approval operation (PINs are checked inline; first one in M1.2).
     for (const c of matrix.approvalCases) {
-      test.fixme(c.title, async () => {});
+      if (c.operationId !== 'changeOrderPriceList') {
+        test.fixme(c.title, async () => {});
+        continue;
+      }
+      test(c.title, async ({ apiAs, owner }) => {
+        const { createItem } = await import('../utils/menu-api');
+        const { EPO, addLine, newDineIn, send } = await import('../utils/orders-api');
+        const caller = await apiAs('cashier');
+        const item = await createItem(owner, { localPrice: '500.00', foreignPrice: '800.00' });
+        const sent = await send(caller, await addLine(caller, await newDineIn(caller, owner), { menuItemId: item.id }));
+        const u = userFor(c.approverRole);
+        const res = await caller.post(EPO.priceList(sent.id), { body: { priceList: 'FOREIGN', version: sent.version, approval: { approverUsername: u.username, pin: u.pin } } });
+        if (c.expectation === 'approve') {
+          expect(res.status(), await res.text()).toBe(200);
+        } else {
+          expect(res.status(), await res.text()).toBe(403);
+          expect(((await res.json()) as { code?: string }).code).toBe('APPROVAL_INVALID');
+        }
+      });
     }
   });
 });

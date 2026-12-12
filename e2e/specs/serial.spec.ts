@@ -512,3 +512,384 @@ test.describe('P1-AUD-03 export limit (second backend with a low limit)', { tag:
     }
   });
 });
+
+// ---------------------------------------------------------------- M1.2 orders (global state: numbering, business day)
+
+test.describe('P1-ORD-06 order numbers under load (alone, so no other test creates orders)', { tag: '@api' }, () => {
+  test('P1-ORD-06-T10 50 concurrent creates from two terminals give 50 different, consecutive order numbers (no gap, no duplicate)', async ({ apiAs }) => {
+    const { createOrderRaw } = await import('../utils/orders-api');
+    const [c, r] = [await apiAs('cashier'), await apiAs('manager', { terminal: 'RECEPTION_POS' })];
+    const res = await Promise.all(
+      Array.from({ length: 50 }, (_, i) => createOrderRaw(i % 2 ? r : c, { orderType: 'TAKEAWAY' })),
+    );
+    const statuses = res.map((x) => x.status());
+    expect(statuses.filter((s) => s !== 201), `statuses ${statuses.join(',')}`).toEqual([]);
+    const nos = (await Promise.all(res.map(async (x) => ((await x.json()) as Schemas['Order']).orderNo))).sort((a, b) => a - b);
+    expect(new Set(nos).size).toBe(50);
+    expect(nos[49] - nos[0]).toBe(49);
+  });
+
+  test('P1-TKW-01-T37 20 concurrent takeaway creates give 20 different, consecutive tokens (CR-1, gap-free)', async ({ apiAs }) => {
+    const { createOrderRaw } = await import('../utils/orders-api');
+    const [c, r] = [await apiAs('cashier'), await apiAs('manager', { terminal: 'RECEPTION_POS' })];
+    const res = await Promise.all(Array.from({ length: 20 }, (_, i) => createOrderRaw(i % 2 ? r : c, { orderType: 'TAKEAWAY' })));
+    expect(res.map((x) => x.status()).filter((s) => s !== 201)).toEqual([]);
+    const tokens = (await Promise.all(res.map(async (x) => Number(((await x.json()) as Schemas['Order']).takeaway?.tokenNo)))).sort((a, b) => a - b);
+    expect(new Set(tokens).size).toBe(20);
+    expect(tokens[19] - tokens[0]).toBe(19);
+  });
+
+  test('P1-ORD-06-T11 KOT numbers from 10 parallel sends are distinct and consecutive', async ({ apiAs, owner }) => {
+    const { addLine, newDineIn, send } = await import('../utils/orders-api');
+    const c = await apiAs('cashier');
+    const item = await createItem(owner);
+    const orders = [];
+    for (let i = 0; i < 10; i++) orders.push(await addLine(c, await newDineIn(c, owner), { menuItemId: item.id }));
+    const sent = await Promise.all(orders.map((o) => send(c, o)));
+    const kotNos = sent.flatMap((o) => o.kots.map((k) => k.kotNo)).sort((a, b) => a - b);
+    expect(new Set(kotNos).size).toBe(10);
+    expect(kotNos[9] - kotNos[0]).toBe(9);
+  });
+});
+
+
+// ---------------------------------------------------------------- P1-NFR-01 order save and KOT within 3 s (quiet machine)
+
+test.describe('P1-NFR-01 order save and send/KOT latency (alone, nothing else running)', { tag: '@api' }, () => {
+  const pct = (xs: number[], p: number) => [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.ceil((p / 100) * xs.length) - 1)];
+
+  test('P1-NFR-01-T01 API: create order, add line, send (KOT) take under 3 s each, 30 orders one after another (p95 and max reported)', async ({ apiAs, owner }) => {
+    const { addLine, newDineIn, send } = await import('../utils/orders-api');
+    const c = await apiAs('cashier');
+    const item = await createItem(owner);
+    const create: number[] = [];
+    const add: number[] = [];
+    const sendMs: number[] = [];
+    const timed = async <T>(bucket: number[], fn: () => Promise<T>): Promise<T> => {
+      const t = Date.now();
+      const r = await fn();
+      bucket.push(Date.now() - t);
+      return r;
+    };
+    for (let i = 0; i < 30; i++) {
+      const tableId = (await import('../utils/menu-api')).createTable;
+      const table = await tableId(owner);
+      let o = await timed(create, () => newDineIn(c, owner, { tableId: table.id }));
+      o = await timed(add, () => addLine(c, o, { menuItemId: item.id }));
+      await timed(sendMs, () => send(c, o));
+    }
+    const summary = { create: { p50: pct(create, 50), p95: pct(create, 95), max: Math.max(...create) }, addLine: { p50: pct(add, 50), p95: pct(add, 95), max: Math.max(...add) }, send: { p50: pct(sendMs, 50), p95: pct(sendMs, 95), max: Math.max(...sendMs) } };
+    test.info().annotations.push({ type: 'latency-ms', description: JSON.stringify(summary) });
+    console.log('P1-NFR-01 API latency (ms)', JSON.stringify(summary));
+    for (const [k, v] of Object.entries(summary)) expect(v.max, `${k} max ${v.max} ms`).toBeLessThan(3000);
+  });
+});
+
+test.describe('P1-NFR-01 order save and send/KOT latency in the browser (alone)', () => {
+  test('P1-NFR-01-T02 UI: from the click on a menu item to the line in the cart, and from Send to the line marked SENT with a KOT, under 3 s', async ({ uiAs, owner, apiAs }) => {
+    const { newDineIn } = await import('../utils/orders-api');
+    const c = await apiAs('cashier');
+    const item = await createItem(owner);
+    const o = await newDineIn(c, owner);
+    const page = await uiAs('cashier', { terminal: 'CASHIER_POS' });
+    await page.goto(`/pos/order/${o.id}`);
+    await expect(page.getByTestId('order-screen')).toBeVisible();
+    const samples: { add: number; send: number }[] = [];
+    for (let i = 0; i < 5; i++) {
+      await page.getByTestId('menu-search').fill(item.code);
+      let t = Date.now();
+      await page.getByTestId(`menu-item-${item.code}`).click();
+      await expect(page.getByTestId(`cart-line-status-${i + 1}`)).toHaveText(/^not sent$/i, { timeout: 10_000 });
+      const add = Date.now() - t;
+      t = Date.now();
+      await page.getByTestId('order-action-SEND_TO_KITCHEN').click();
+      await expect(page.getByTestId(`cart-line-status-${i + 1}`)).toHaveText(/^sent$/i, { timeout: 10_000 });
+      await expect(page.getByTestId('order-kot-count')).toHaveText(String(i + 1), { timeout: 10_000 });
+      samples.push({ add, send: Date.now() - t });
+    }
+    test.info().annotations.push({ type: 'latency-ms', description: JSON.stringify(samples) });
+    console.log('P1-NFR-01 UI latency (ms)', JSON.stringify(samples));
+    for (const s of samples) {
+      expect(s.add, `add line ${s.add} ms`).toBeLessThan(3000);
+      expect(s.send, `send + KOT ${s.send} ms`).toBeLessThan(3000);
+    }
+  });
+});
+
+// ---------------------------------------------------------------- M1.3 kitchen windows with the seconds test clock (global clock)
+// Test profile: the offline / stuck-job schedulers are OFF; tests move the clock (POST /test/clock/advance {seconds})
+// and then run the checks with POST /test/monitors/run. afterEach resets the clock.
+
+test.describe('P1-KDS-06 kitchen offline after 30 s without a heartbeat (test clock, exact edges)', { tag: '@api' }, () => {
+  test('P1-KDS-06-T20 29 s after the last heartbeat the station is still ONLINE; at 31 s STATION_OFFLINE on /topic/pos.alerts and OFFLINE; the next heartbeat gives STATION_ONLINE', async ({ api, apiAs, terminal, owner }) => {
+    const { EPK, kitchenClient } = await import('../utils/kitchen-api');
+    const { StompClient } = await import('../utils/stomp');
+    const { advanceSeconds, runMonitors } = await import('../utils/admin-api');
+    const station = await (await import('../utils/menu-api')).stationByNumber(owner, 3);
+    const k3 = await kitchenClient(api, terminal, 3);
+    const cashier = await apiAs('cashier');
+    const statusOf = async () => (await json<Schemas['StationStatus'][]>(await cashier.get(EPK.stationStatus))).find((s) => s.stationId === station.id)?.connection;
+    const ws = await StompClient.connect(cashier.token!, cashier.terminal?.terminalId);
+    try {
+      ws.subscribe('/topic/pos.alerts');
+      await new Promise((r) => setTimeout(r, 300));
+      await json(await k3.post(EPK.heartbeat));
+      expect(await statusOf()).toBe('ONLINE');
+      await advanceSeconds(api, 29);
+      await runMonitors(api);
+      expect(await statusOf(), '29 s').toBe('ONLINE');
+      await advanceSeconds(api, 2);
+      const r = await runMonitors(api);
+      expect(r.stationsOffline).toBeGreaterThanOrEqual(1);
+      expect(await statusOf(), '31 s').toBe('OFFLINE');
+      const off = await ws.waitFor((e) => e.event === 'STATION_OFFLINE' && e.data.stationId === station.id, 3_000);
+      expect(off.data).toMatchObject({ stationId: station.id, stationNumber: 3 });
+      await runMonitors(api);
+      await new Promise((r2) => setTimeout(r2, 500));
+      expect(ws.messages.filter((m) => m.envelope.event === 'STATION_OFFLINE' && m.envelope.data.stationId === station.id), 'raised once').toHaveLength(1);
+      await json(await (await kitchenClient(api, terminal, 3)).post(EPK.heartbeat));
+      await ws.waitFor((e) => e.event === 'STATION_ONLINE' && e.data.stationId === station.id, 3_000);
+      expect(await statusOf()).toBe('ONLINE');
+    } finally {
+      ws.close();
+    }
+  });
+
+  test('P1-KDS-06-T23 real-time offline detection by the scheduler (30 s, no test hook)', async () => {
+    test.fixme(true, 'The schedulers are off in the test profile; checked manually on staging / at UAT (M1.6) with a real kitchen screen');
+  });
+});
+
+test.describe('P1-KDS-02 undo window (test clock, exact edges)', { tag: '@api' }, () => {
+  test('P1-KDS-02-T16 undo 9 s after a step works; 11 s after a step is 409 UNDO_EXPIRED', async ({ api, apiAs, owner, terminal }) => {
+    const { EPK, kitchenClient, sentOrderAt, step } = await import('../utils/kitchen-api');
+    const { advanceSeconds } = await import('../utils/admin-api');
+    const { kotByStation } = await sentOrderAt(await apiAs('cashier'), owner, [1]);
+    const id = kotByStation.get(1)!.id;
+    const k1 = await kitchenClient(api, terminal, 1);
+    await json(await step(k1, id, 'PREPARING'));
+    await advanceSeconds(api, 9);
+    expect((await json<{ status: string }>(await k1.post(EPK.kotUndo(id)))).status).toBe('NEW');
+    await json(await step(k1, id, 'PREPARING'));
+    await advanceSeconds(api, 11);
+    await expectProblem(await k1.post(EPK.kotUndo(id)), 409, 'UNDO_EXPIRED');
+  });
+});
+
+test.describe('P1-BILL-05 stuck print job (test clock, exact edges)', { tag: '@api' }, () => {
+  test('P1-BILL-05-T60 a job with no agent: still QUEUED at 59 s; at 61 s FAILED "No print agent connected" and PRINT_FAILED on its POS', async ({ api, owner }) => {
+    const { EPK, testPrint } = await import('../utils/kitchen-api');
+    const { StompClient } = await import('../utils/stomp');
+    const { advanceSeconds, registerTerminalAs, runMonitors, uniqueName } = await import('../utils/admin-api');
+    const o = userFor('owner');
+    const { identity, terminal: t } = await registerTerminalAs(api, { username: o.username, password: passwordFor(o) }, uniqueName('QA stuck POS'), 'CASHIER_POS');
+    const u = userFor('cashier');
+    const { client: posUser } = await api.withTerminal(identity).loginAs(u.username, passwordFor(u));
+    const jobOf = async (id: string) => json<Schemas['PrintJob']>(await owner.get(`print-jobs/${id}`));
+    const ws = await StompClient.connect(posUser.token!, identity.terminalId);
+    try {
+      ws.subscribe('/topic/pos.alerts');
+      await new Promise((r) => setTimeout(r, 300));
+      const job = await testPrint(owner, t.id);
+      await advanceSeconds(api, 59);
+      await runMonitors(api);
+      expect((await jobOf(job.id)).status, '59 s').toBe('QUEUED');
+      await advanceSeconds(api, 2);
+      const r = await runMonitors(api);
+      expect(r.printJobsFailed).toBeGreaterThanOrEqual(1);
+      const failed = await jobOf(job.id);
+      expect(failed).toMatchObject({ status: 'FAILED', error: 'No print agent connected' });
+      const ev = await ws.waitFor((e) => e.event === 'PRINT_FAILED' && e.data.jobId === job.id, 3_000);
+      expect(ev.data).toMatchObject({ jobId: job.id, terminalId: t.id });
+      expect((await json<Schemas['PrintJob'][]>(await posUser.get(EPK.printJobs, { query: { status: 'FAILED' } }))).map((j) => j.id)).toContain(job.id);
+    } finally {
+      ws.close();
+    }
+  });
+
+  test('P1-BILL-05-T61 a job SENT to a connected agent but not acknowledged within 60 s becomes FAILED', async ({ api, owner }) => {
+    const { testPrint } = await import('../utils/kitchen-api');
+    const { StompClient } = await import('../utils/stomp');
+    const { advanceSeconds, registerTerminalAs, runMonitors, uniqueName } = await import('../utils/admin-api');
+    const o = userFor('owner');
+    const { identity, terminal: t } = await registerTerminalAs(api, { username: o.username, password: passwordFor(o) }, uniqueName('QA silent agent'), 'CASHIER_POS');
+    const agent = await StompClient.connectWithHeaders({ 'X-Terminal-Id': identity.terminalId, 'X-Device-Token': identity.deviceToken });
+    try {
+      agent.subscribe(`/topic/print.${t.id}`);
+      await new Promise((r) => setTimeout(r, 500));
+      const job = await testPrint(owner, t.id);
+      await agent.waitFor((e) => e.event === 'PRINT_JOB', 3_000);
+      const sent = await json<Schemas['PrintJob']>(await owner.get(`print-jobs/${job.id}`));
+      expect(sent.status).toBe('SENT');
+      await advanceSeconds(api, 61);
+      await runMonitors(api);
+      expect((await json<Schemas['PrintJob']>(await owner.get(`print-jobs/${job.id}`))).status).toBe('FAILED');
+    } finally {
+      agent.close();
+    }
+  });
+});
+
+test.describe('P1-KDS-06 / P1-KDS-05 kitchen alerts in the browser (test clock)', () => {
+  test('P1-KDS-06-T22 closing the Kitchen 3 screen: after 31 s (clock + monitor run) the POS shows the kitchen-offline banner and K3 turns OFFLINE', async ({ browser, seedState, uiAs, api }) => {
+    test.setTimeout(120_000);
+    const { kitchenUser } = await import('../utils/kitchen-api');
+    const { TID } = await import('../pages/testids');
+    const { advanceSeconds, runMonitors } = await import('../utils/admin-api');
+    const rec = seedState!.terminals.KITCHEN_3 as TerminalRecord;
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const kapi = await ApiClient.create(rec);
+    const u = kitchenUser(3);
+    const { session } = await kapi.loginAs(u.username, passwordFor(u));
+    await kapi.ctx.dispose();
+    await seedBrowserStorage(ctx, { terminal: rec, session });
+    const kds = await ctx.newPage();
+    await kds.goto('/kitchen');
+    const kdsSound = kds.getByTestId(TID.kds.soundEnable);
+    if (await kdsSound.isVisible().catch(() => false)) await kdsSound.click();
+    await expect(kds.getByTestId(TID.kds.board)).toBeVisible();
+    const pos = await uiAs('cashier', { terminal: 'CASHIER_POS' });
+    await pos.goto('/pos');
+    const soundPrompt = pos.getByTestId(TID.posAlerts.soundEnable);
+    if (await soundPrompt.isVisible().catch(() => false)) await soundPrompt.click();
+    await expect(pos.getByTestId(TID.posAlerts.kitchenStatus(3))).toHaveAttribute('data-state', 'ONLINE', { timeout: 20_000 });
+    await ctx.close(); // the screen stops sending heartbeats
+    await advanceSeconds(api, 31);
+    await runMonitors(api);
+    await expect(pos.getByTestId(TID.posAlerts.kitchenOffline)).toBeVisible({ timeout: 5_000 });
+    await expect(pos.getByTestId(TID.posAlerts.kitchenStatus(3))).toHaveAttribute('data-state', 'OFFLINE');
+  });
+
+  test('P1-KDS-05-T20 a ticket waiting longer than the station target is highlighted on the kitchen screen', async ({ browser, seedState, apiAs, owner, api }) => {
+    test.setTimeout(120_000);
+    const { kitchenUser, sentOrderAt } = await import('../utils/kitchen-api');
+    const { TID } = await import('../pages/testids');
+    const { advanceSeconds } = await import('../utils/admin-api');
+    const station = await (await import('../utils/menu-api')).stationByNumber(owner, 1);
+    const { kotByStation } = await sentOrderAt(await apiAs('cashier'), owner, [1]);
+    const kotNo = kotByStation.get(1)!.kotNo;
+    const rec = seedState!.terminals.KITCHEN_1 as TerminalRecord;
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    try {
+      const kapi = await ApiClient.create(rec);
+      const u = kitchenUser(1);
+      const { session } = await kapi.loginAs(u.username, passwordFor(u));
+      await kapi.ctx.dispose();
+      await seedBrowserStorage(ctx, { terminal: rec, session });
+      const kds = await ctx.newPage();
+      await kds.goto('/kitchen');
+      const kdsSound = kds.getByTestId(TID.kds.soundEnable);
+      if (await kdsSound.isVisible().catch(() => false)) await kdsSound.click();
+      await expect(kds.getByTestId(TID.kds.kot(kotNo))).toBeVisible();
+      await expect(kds.getByTestId(TID.kds.late(kotNo))).toHaveCount(0);
+      await advanceSeconds(api, station.targetPrepMinutes * 60 + 5);
+      await kds.reload(); // the screen takes the server time when it loads
+      await expect(kds.getByTestId(TID.kds.late(kotNo))).toBeVisible({ timeout: 15_000 });
+    } finally {
+      await ctx.close();
+    }
+  });
+});
+
+test.describe('P1-KDS-05 CR-4 timer format and old-day tag (test clock, no orders after the jump)', () => {
+  /** Opens Kitchen 1 in its own context and returns the page (sound prompt dismissed). */
+  async function kds1(browser: import('@playwright/test').Browser, seedState: import('../fixtures/seed').SeedState) {
+    const { kitchenUser } = await import('../utils/kitchen-api');
+    const { TID } = await import('../pages/testids');
+    const rec = seedState.terminals.KITCHEN_1 as TerminalRecord;
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const kapi = await ApiClient.create(rec);
+    const u = kitchenUser(1);
+    const { session } = await kapi.loginAs(u.username, passwordFor(u));
+    await kapi.ctx.dispose();
+    await seedBrowserStorage(ctx, { terminal: rec, session });
+    const page = await ctx.newPage();
+    await page.goto('/kitchen');
+    const snd = page.getByTestId(TID.kds.soundEnable);
+    if (await snd.isVisible().catch(() => false)) await snd.click();
+    return { ctx, page, TID };
+  }
+
+  test('P1-KDS-05-T30 waiting time reads mm:ss under an hour, "1 h 05 m" under a day, "3 d" beyond', async ({ browser, seedState, apiAs, owner, api }) => {
+    test.setTimeout(120_000);
+    const { sentOrderAt } = await import('../utils/kitchen-api');
+    const { advanceSeconds } = await import('../utils/admin-api');
+    const { kotByStation } = await sentOrderAt(await apiAs('cashier'), owner, [1]);
+    const kot = kotByStation.get(1)!;
+    // a jump of more than 12 h ends the screen's session (sliding refresh limit), so each step opens a fresh screen
+    const timerAfter = async (expected: RegExp) => {
+      const { ctx, page, TID } = await kds1(browser, seedState!);
+      try {
+        await expect(page.locator(`[data-kot-id="${kot.id}"]`).getByTestId(TID.kds.timer(kot.kotNo))).toHaveText(expected);
+      } finally {
+        await ctx.close();
+      }
+    };
+    await timerAfter(/^\d{1,2}:\d{2}$/);
+    await advanceSeconds(api, 65 * 60);
+    await timerAfter(/^1 h 0[5-6] m$/);
+    await advanceSeconds(api, 3 * 24 * 3600);
+    await timerAfter(/^3 d$/);
+  });
+
+  test('P1-KDS-05-T31 a ticket left open from an earlier business day shows the old-day tag ("Yesterday" or a date); a ticket of today does not', async ({ browser, seedState, apiAs, owner, api }) => {
+    test.setTimeout(120_000);
+    const { sentOrderAt } = await import('../utils/kitchen-api');
+    const { advanceSeconds } = await import('../utils/admin-api');
+    const { kotByStation } = await sentOrderAt(await apiAs('cashier'), owner, [1]);
+    const kot = kotByStation.get(1)!;
+    const first = await kds1(browser, seedState!);
+    try {
+      const card = first.page.locator(`[data-kot-id="${kot.id}"]`);
+      await expect(card).toBeVisible();
+      await expect(card.getByTestId(first.TID.kds.old(kot.kotNo))).toHaveCount(0);
+    } finally {
+      await first.ctx.close();
+    }
+    await advanceSeconds(api, 26 * 3600); // past the next day start (06:00); the old session has expired, open a fresh screen
+    const { ctx, page, TID } = await kds1(browser, seedState!);
+    try {
+      const card = page.locator(`[data-kot-id="${kot.id}"]`);
+      await expect(card.getByTestId(TID.kds.old(kot.kotNo))).toBeVisible();
+      await expect(card.getByTestId(TID.kds.old(kot.kotNo))).toHaveText(/yesterday|\d/i);
+    } finally {
+      await ctx.close();
+    }
+  });
+});
+
+test.describe('CR dev-only terminal picker', () => {
+  test('DEV-T01 the dev terminal picker (dev-terminal-*) is not in a production build', async () => {
+    test.fixme(true, 'Build check, not an e2e test: grep the output of `npm run build` (frontend) for "dev-terminal" (must be absent). Done by QA on the release build in M1.6 or by a frontend unit test.');
+  });
+});
+
+// Runs LAST: moving the clock into the next business day opens that day and closes today's (scope §3.2); after the
+// clock reset, today's day is CLOSED and every later order in this database gets 409 BUSINESS_DAY_CLOSED. A new run
+// needs RMS_TEST_RESET=1 (the default) to start clean.
+test.describe('P1-ORD-06 business day boundary (test clock, §3.2)', { tag: '@api' }, () => {
+  test('P1-ORD-06-T12 the first order after the next day start opens a new business day: order and KOT numbers restart at 1', async ({ api, owner, apiAs }) => {
+    const { addLine, newTakeaway, newDineIn, send } = await import('../utils/orders-api');
+    const before = await newTakeaway(await apiAs('cashier'));
+    const now = (await resetClock(api)).now;
+    const colombo = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Colombo', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(now)).split(':').map(Number);
+    let delta = 6 * 60 - (colombo[0] * 60 + colombo[1]); // seeded day start 06:00
+    if (delta <= 0) delta += 24 * 60;
+    await advanceClock(api, delta + 2);
+    const c = await apiAs('cashier'); // old access tokens expired with the clock jump
+    const o = await newTakeaway(c);
+    expect(o.businessDate > before.businessDate, `${before.businessDate} -> ${o.businessDate}`).toBe(true);
+    expect(o.orderNo).toBe(1);
+    expect(o.takeaway?.tokenNo, 'P1-TKW-01-T32: the takeaway token restarts at 1 each business day').toBe('1');
+    const freshOwner = await apiAs('owner', { terminal: 'ADMIN' });
+    const item = await createItem(freshOwner);
+    const d = await send(c, await addLine(c, await newDineIn(c, freshOwner), { menuItemId: item.id }));
+    expect(d.orderNo).toBe(2);
+    expect(d.kots[0].kotNo).toBe(1);
+    void owner;
+  });
+
+  test('P1-ORD-06-T13 a CLOSED business day refuses new orders with 409 BUSINESS_DAY_CLOSED', async () => {
+    test.fixme(true, 'Day-end close is M1.5');
+  });
+});

@@ -166,9 +166,16 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(DataIntegrityViolationException.class)
     ResponseEntity<Object> integrity(DataIntegrityViolationException e, HttpServletRequest req) {
-        log.warn("Data integrity violation: {}", e.getMostSpecificCause().getMessage());
-        return problems.entity(HttpStatus.CONFLICT, "DUPLICATE", "Conflicting data",
-                "This conflicts with an existing record. Reload and try again.", List.of(), req.getRequestURI());
+        Throwable cause = e.getMostSpecificCause();
+        // Only a unique violation (SQLState 23505) is a "duplicate". A check, not-null or foreign key violation means the
+        // service let bad data through: that is our bug, so it is a plain 500 (logged with the constraint), never a 409
+        // that blames the user's data (BUG-1-011).
+        if (cause instanceof java.sql.SQLException sql && "23505".equals(sql.getSQLState())) {
+            log.warn("Unique violation: {}", cause.getMessage());
+            return problems.entity(HttpStatus.CONFLICT, "DUPLICATE", "Conflicting data",
+                    "This conflicts with an existing record. Reload and try again.", List.of(), req.getRequestURI());
+        }
+        return unexpected(e, req);
     }
 
     @ExceptionHandler(AccessDeniedException.class)

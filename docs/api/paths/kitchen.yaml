@@ -1,0 +1,256 @@
+# Paths: kitchen (M1.3, docs/requirements/m1.3-scope.md §4). Every operation needs a terminal session (x-terminal: REQUIRED).
+# Station scope (scope §3.2, §3.13): reading: a Kitchen terminal sees only its own station, a user holding KDS_VIEW_ALL
+# (Owner, Manager, Cashier) may read any station. Stepping and undoing: KDS_OPERATE AND a KITCHEN terminal bound to the
+# KOT's station; KDS_OPERATE on a POS or admin terminal is 403.
+# x-permission with a list means "any of these" (the server checks hasAnyAuthority).
+# Change log (breaking changes are listed here with the date):
+# - 2026-11-30 v0.5.0 added for M1.3. Not breaking.
+/kots:
+  get:
+    tags: [kitchen]
+    operationId: listKots
+    summary: 'Open tickets of a station'
+    description: >-
+      Open KOTs (NEW, PREPARING, READY), oldest first, for the kitchen screen (P1-KDS-01). The screen reloads this after
+      every reconnect, so tickets sent while it was offline appear (P1-KDS-07). Without `stationId`: the own station on a
+      Kitchen terminal, every station for a user holding KDS_VIEW_ALL elsewhere. Another station from a Kitchen terminal is
+      403. `status` narrows to one status.
+    x-permission: [KDS_OPERATE, KDS_VIEW_ALL]
+    x-terminal: REQUIRED
+    x-requirements: [P1-KDS-01, P1-KDS-07, P1-KOT-02]
+    parameters:
+      - name: stationId
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+      - name: status
+        in: query
+        required: false
+        schema:
+          $ref: '../components/orders.yaml#/components/schemas/KotStatus'
+    responses:
+      '200':
+        description: 'Open KOTs, oldest first.'
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '../components/kitchen.yaml#/components/schemas/KitchenKot'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '422':
+        $ref: '../components/common.yaml#/components/responses/ValidationFailed'
+
+/kots/done:
+  get:
+    tags: [kitchen]
+    operationId: listDoneKots
+    summary: 'Handed-over tickets of the last 2 hours'
+    description: HANDED_OVER KOTs of a station whose handover was in the last 2 hours, newest first (P1-KDS-02). Read only.
+    x-permission: [KDS_OPERATE, KDS_VIEW_ALL]
+    x-terminal: REQUIRED
+    x-requirements: [P1-KDS-02]
+    parameters:
+      - name: stationId
+        in: query
+        required: false
+        schema:
+          type: string
+          format: uuid
+    responses:
+      '200':
+        description: 'Handed-over KOTs.'
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '../components/kitchen.yaml#/components/schemas/KitchenKot'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '422':
+        $ref: '../components/common.yaml#/components/responses/ValidationFailed'
+
+/kots/{kotId}:
+  parameters:
+    - $ref: '../components/common.yaml#/components/parameters/KotId'
+  get:
+    tags: [kitchen]
+    operationId: getKot
+    summary: 'Get a ticket'
+    x-permission: [KDS_OPERATE, KDS_VIEW_ALL]
+    x-terminal: REQUIRED
+    x-requirements: [P1-KOT-02]
+    responses:
+      '200':
+        description: 'The KOT.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/kitchen.yaml#/components/schemas/KitchenKot'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+
+/kots/{kotId}/status:
+  parameters:
+    - $ref: '../components/common.yaml#/components/parameters/KotId'
+  post:
+    tags: [kitchen]
+    operationId: updateKotStatus
+    summary: 'Move a ticket one step on'
+    description: >-
+      NEW to PREPARING to READY to HANDED_OVER, one step per tap (P1-KDS-02). Records the step's time (P1-KDS-08:
+      readyAt minus sentAt). Moves the order on: the first PREPARING makes a takeaway or delivery order PREPARING, all
+      KOTs READY make it READY and fire ORDER_READY (P1-KDS-03), all KOTs HANDED_OVER make a dine-in order SERVED.
+      Only the KITCHEN terminal bound to the KOT's station may step it (403 from any other terminal, also for Owner and
+      Manager, scope §3.13); an illegal jump is 409 ILLEGAL_STATUS_TRANSITION.
+    x-permission: KDS_OPERATE
+    x-terminal: REQUIRED
+    x-requirements: [P1-KDS-02, P1-KDS-03, P1-KDS-08, P1-ORD-09]
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: '../components/kitchen.yaml#/components/schemas/UpdateKotStatusRequest'
+    responses:
+      '200':
+        description: 'The KOT after the step.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/kitchen.yaml#/components/schemas/KitchenKot'
+      '400':
+        $ref: '../components/common.yaml#/components/responses/BadRequest'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+      '409':
+        $ref: '../components/common.yaml#/components/responses/Conflict'
+      '422':
+        $ref: '../components/common.yaml#/components/responses/ValidationFailed'
+
+/kots/{kotId}/undo:
+  parameters:
+    - $ref: '../components/common.yaml#/components/parameters/KotId'
+  post:
+    tags: [kitchen]
+    operationId: undoKotStatus
+    summary: 'Undo the last step'
+    description: >-
+      Puts the KOT back one step if that step was made less than 10 s ago (`undoUntil`); later it is 409
+      UNDO_EXPIRED. Same terminal rule as updateKotStatus (the KOT's own KITCHEN terminal only). A KOT still NEW has nothing to undo (409 ILLEGAL_STATUS_TRANSITION). The order is re-evaluated:
+      an order that went READY or SERVED because of the step goes back.
+    x-permission: KDS_OPERATE
+    x-terminal: REQUIRED
+    x-requirements: [P1-KDS-02]
+    responses:
+      '200':
+        description: 'The KOT after the undo.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/kitchen.yaml#/components/schemas/KitchenKot'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+      '409':
+        $ref: '../components/common.yaml#/components/responses/Conflict'
+
+/kots/{kotId}/resend:
+  parameters:
+    - $ref: '../components/common.yaml#/components/parameters/KotId'
+  post:
+    tags: [kitchen]
+    operationId: resendKot
+    summary: 'Resend a ticket to the kitchen'
+    description: >-
+      Creates a copy of the KOT (same station, same non-cancelled lines, `resent` = true, a new KOT number, status
+      NEW) and shows it on the station's screen labelled RESENT (P1-KDS-04). Line statuses do not change. Not allowed
+      for an order that is CLOSED, MERGED or VOID (409 ILLEGAL_STATUS_TRANSITION). Audit-logged.
+    x-permission: ORDER_CREATE
+    x-terminal: REQUIRED
+    x-requirements: [P1-KDS-04, P1-AUD-01]
+    responses:
+      '201':
+        description: 'The new KOT.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/kitchen.yaml#/components/schemas/KitchenKot'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+      '404':
+        $ref: '../components/common.yaml#/components/responses/NotFound'
+      '409':
+        $ref: '../components/common.yaml#/components/responses/Conflict'
+
+/kitchen/heartbeat:
+  post:
+    tags: [kitchen]
+    operationId: kitchenHeartbeat
+    summary: 'Station heartbeat'
+    description: >-
+      Sent by a kitchen screen every 10 s (P1-KDS-06); the station is taken from the caller's KITCHEN terminal (403
+      from any other terminal). After 30 s without one the server raises STATION_OFFLINE on /topic/pos.alerts; the
+      first heartbeat after that raises STATION_ONLINE. It also tells the screen its session is still valid.
+    x-permission: KDS_OPERATE
+    x-terminal: REQUIRED
+    x-requirements: [P1-KDS-06]
+    responses:
+      '200':
+        description: 'Heartbeat recorded.'
+        content:
+          application/json:
+            schema:
+              $ref: '../components/kitchen.yaml#/components/schemas/KitchenHeartbeat'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'
+
+/kitchen/stations/status:
+  get:
+    tags: [kitchen]
+    operationId: getStationStatuses
+    summary: 'Live status of the kitchen stations'
+    description: Every active station with ONLINE / OFFLINE / UNKNOWN, by station number (P1-KDS-06). The POS reads it at start-up and on every reconnect; STATION_OFFLINE / STATION_ONLINE keep it fresh.
+    x-permission: [ORDER_VIEW, KDS_VIEW_ALL]
+    x-terminal: REQUIRED
+    x-requirements: [P1-KDS-06]
+    responses:
+      '200':
+        description: 'Station statuses.'
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: '../components/kitchen.yaml#/components/schemas/StationStatus'
+      '401':
+        $ref: '../components/common.yaml#/components/responses/Unauthorized'
+      '403':
+        $ref: '../components/common.yaml#/components/responses/Forbidden'

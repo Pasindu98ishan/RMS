@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
@@ -10,6 +10,12 @@ import { useAction } from '@/composables/useAction'
 import { landingFor, safeRedirect } from '@/router/access'
 import { SETUP_PATH } from '@/router/guard'
 import { TERMINAL_TYPE_LABEL } from '@/api/types'
+
+/** Dev build against a real backend only: pick a seeded dev terminal (mock mode has its own picker). */
+const DevTerminalPicker =
+  import.meta.env.DEV && !__RMS_USE_MOCKS__
+    ? defineAsyncComponent(() => import('@/dev/DevTerminalPicker.vue'))
+    : null
 
 const auth = useAuthStore()
 const terminalStore = useTerminalStore()
@@ -140,6 +146,7 @@ async function onSubmit() {
       <RouterLink to="/setup/terminal" class="setup-link" data-testid="link-terminal-setup"
         >Set up this device</RouterLink
       >
+      <component :is="DevTerminalPicker" v-if="DevTerminalPicker" />
     </template>
   </AuthCard>
 </template>

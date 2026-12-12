@@ -14,7 +14,8 @@ public enum ImportType {
     MENU_ITEMS(List.of("code", "name", "category", "station", "local_price"),
             List.of("foreign_price", "modifier_groups", "active"),
             List.of(List.of("RC-CHK", "Chicken rice and curry", "Rice & Curry", "1", "850.00", "1200.00", "Spice level|Extras", "Y"),
-                    List.of("SE-ROL", "Egg roll", "Short Eats", "1", "150.00", "", "", "Y"))),
+                    List.of("SE-ROL", "Egg roll", "Short Eats", "1", "150.00", "", "", "Y"),
+                    List.of("SE-WTR", "Bottled water", "Short Eats", "C", "150.00", "", "", "Y"))),
 
     MODIFIER_GROUPS(List.of("group", "required", "min_select", "max_select", "option", "price_delta"), List.of(),
             List.of(List.of("Spice level", "Y", "1", "1", "Mild", "0.00"),

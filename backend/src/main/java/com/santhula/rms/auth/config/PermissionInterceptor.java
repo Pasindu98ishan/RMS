@@ -62,7 +62,7 @@ public class PermissionInterceptor implements HandlerInterceptor {
             throw ApiException.unauthorized("UNAUTHENTICATED", "Please log in", "Please log in to continue.");
         }
         if (!r.authenticatedOnly()) {
-            boolean granted = auth.getAuthorities().stream().map(GrantedAuthority::getAuthority).anyMatch(r.permission()::equals);
+            boolean granted = auth.getAuthorities().stream().map(GrantedAuthority::getAuthority).anyMatch(r.permissions()::contains);
             if (!granted) {
                 throw forbidden();
             }

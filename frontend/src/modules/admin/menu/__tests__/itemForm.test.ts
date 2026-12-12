@@ -5,6 +5,7 @@ const base = {
   code: ' RC01 ',
   name: ' Chicken rice ',
   categoryId: 'c1',
+  counterItem: false,
   stationId: 's1',
   localPrice: '950.00',
   foreignPrice: null as string | null,
@@ -18,12 +19,19 @@ describe('buildItemBody (one request: station, category, prices, ordered groups)
       code: 'RC01',
       name: 'Chicken rice',
       categoryId: 'c1',
+      counterItem: false,
       stationId: 's1',
       localPrice: '950.00',
       foreignPrice: '1425.00',
       active: true,
       modifierGroupIds: ['g1', 'g2'],
     })
+  })
+
+  it('CR-3 a counter item sends counterItem: true and no station, even if one was picked before', () => {
+    const body = buildItemBody({ ...base, counterItem: true })
+    expect(body.counterItem).toBe(true)
+    expect('stationId' in body).toBe(false)
   })
 
   it('P1-MENU-04 omits an empty foreign price (never null or "")', () => {

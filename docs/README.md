@@ -10,6 +10,8 @@ Restaurant Management System for Santhula Hotel, Netolpitiya. Documentation is w
 | 2 | [client-decisions.md](client-decisions.md) | What the client has decided, what's pending, and what changed from Annex A |
 | 3 | [requirements/phase-1-requirements.md](requirements/phase-1-requirements.md) | Every Phase 1 rule with an ID and acceptance criteria |
 | 3a | [requirements/m1.1-scope.md](requirements/m1.1-scope.md) | Exact M1.1 scope, import file format, sample data |
+| 3b | [requirements/m1.2-scope.md](requirements/m1.2-scope.md) | M1.2 Orders: scope, boundaries with M1.3/M1.4, decisions, contract list, build roadmap |
+| 3c | [requirements/m1.3-scope.md](requirements/m1.3-scope.md) | M1.3 Kitchen and printing: scope, decisions, contract list, screens, build roadmap |
 | 4 | [architecture/architecture.md](architecture/architecture.md) | System view, modules, key flows, real-time topics, environments |
 | 5 | [architecture/data-model.md](architecture/data-model.md) | Phase 1 tables and constraints |
 | 6 | [api/conventions.md](api/conventions.md) | REST / WebSocket rules every endpoint follows |

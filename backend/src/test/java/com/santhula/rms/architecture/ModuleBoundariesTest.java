@@ -17,7 +17,8 @@ import org.junit.jupiter.api.Test;
  */
 class ModuleBoundariesTest {
 
-    private static final List<String> MODULES = List.of("auth", "audit", "settings", "menu", "floor", "dataimport");
+    private static final List<String> MODULES = List.of("auth", "audit", "settings", "menu", "floor", "dataimport",
+            "orders", "kitchen", "customers", "riders", "shifts", "printing");
     private static JavaClasses classes;
 
     @BeforeAll
@@ -54,6 +55,8 @@ class ModuleBoundariesTest {
                 .should().dependOnClassesThat().resideInAnyPackage(
                         "com.santhula.rms.auth..", "com.santhula.rms.audit..", "com.santhula.rms.settings..",
                         "com.santhula.rms.menu..", "com.santhula.rms.floor..", "com.santhula.rms.dataimport..",
+                        "com.santhula.rms.orders..", "com.santhula.rms.kitchen..", "com.santhula.rms.customers..",
+                        "com.santhula.rms.riders..", "com.santhula.rms.shifts..", "com.santhula.rms.printing..",
                         "com.santhula.rms.devseed..", "com.santhula.rms.testsupport..")
                 .check(classes);
     }

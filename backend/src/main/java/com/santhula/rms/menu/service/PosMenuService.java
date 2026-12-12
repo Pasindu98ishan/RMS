@@ -30,7 +30,7 @@ public class PosMenuService {
     public record PosGroup(UUID id, String name, boolean required, int minSelect, int maxSelect, List<PosOption> options) {
     }
 
-    public record PosItem(UUID id, String code, String name, UUID stationId, BigDecimal localPrice, BigDecimal foreignPrice,
+    public record PosItem(UUID id, String code, String name, UUID stationId, boolean counterItem, BigDecimal localPrice, BigDecimal foreignPrice,
                           boolean available, List<UUID> modifierGroupIds) {
     }
 
@@ -72,7 +72,7 @@ public class PosMenuService {
                 .map(c -> new PosCategory(c.getId(), c.getName(), c.getSortOrder(),
                         byCategory.getOrDefault(c.getId(), List.of()).stream()
                                 .sorted(Comparator.comparing(i -> i.getName().toLowerCase(Locale.ROOT)))
-                                .map(i -> new PosItem(i.getId(), i.getCode(), i.getName(), i.getStationId(), i.localPrice(), i.foreignPrice(),
+                                .map(i -> new PosItem(i.getId(), i.getCode(), i.getName(), i.getStationId(), i.isCounterItem(), i.localPrice(), i.foreignPrice(),
                                         i.isAvailable(), i.getModifierGroupIds().stream().filter(activeGroupIds::contains).toList()))
                                 .toList()))
                 .toList();

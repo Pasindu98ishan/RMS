@@ -52,6 +52,7 @@ export const ROUTE_RULES: RouteRule[] = [
   { route: '/admin/delivery-areas', screen: 'Delivery areas', milestone: 'M1.1', permission: code('SETTINGS_MANAGE'), requirements: ['P1-SET-07'], assumed: false },
   { route: '/admin/reasons', screen: 'Reasons', milestone: 'M1.1', permission: code('SETTINGS_MANAGE'), requirements: ['P1-SET-08'], assumed: false },
   { route: '/admin/import', screen: 'Import', milestone: 'M1.1', permission: code('DATA_IMPORT'), requirements: ['P1-IMP-01'], assumed: false },
+  { route: '/pos/orders', screen: 'Open orders (POS, full screen)', milestone: 'M1.2', permission: code('ORDER_VIEW'), requirements: ['P1-ORD-07', 'P1-DIN-04'], assumed: true },
   { route: '/pos/availability', screen: 'Sold out (POS)', milestone: 'M1.1', permission: code('MENU_AVAILABILITY'), requirements: ['P1-MENU-06'], assumed: true },
 ];
 

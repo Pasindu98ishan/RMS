@@ -146,7 +146,8 @@ class ImportApiIT extends IntegrationTestBase {
             assertThat(report.get("ok").asBoolean()).as(type + " " + report.get("errors")).isTrue();
             assertThat(report.get("counts").get("created").asInt()).as(type).isGreaterThan(0);
         }
-        assertThat(count("/menu-items", "totalItems")).isEqualTo(2);
+        assertThat(count("/menu-items", "totalItems")).isEqualTo(3);   // the third example row is a counter item (station C, CR-3)
+        doGet(owner, "/menu-items?search=SE-WTR").andExpect(jsonPath("$.items[0].counterItem").value(true));
     }
 
     // ------------------------------------------------------------------ categories
@@ -281,6 +282,26 @@ class ImportApiIT extends IntegrationTestBase {
         // A blank foreign_price on a re-import removes the foreign price; an absent `active` column keeps the flag.
         importOk("MENU_ITEMS", csv("code,name,category,station,local_price,foreign_price", "RC-1,Chicken curry,Rice & Curry,2,900.00,"));
         assertThat(body(doGet(owner, "/menu-items/" + rc1.get("id").asText())).has("foreignPrice")).isFalse();
+    }
+
+    @Test
+    void P1_IMP_01_P1_MENU_07_CR3_stationC_importsACounterItem_andBackToAKitchen() throws Exception {
+        loadCategoriesAndGroups();
+        String head = "code,name,category,station,local_price";
+        JsonNode report = importOk("MENU_ITEMS", csv(head, "BV-WTR,Bottled water,Rice & Curry,C,150.00", "BV-SDA,Soft drink,Rice & Curry,c,250.00"));
+        assertThat(report.get("counts").toString()).contains("\"created\":2");
+        JsonNode water = body(doGet(owner, "/menu-items?search=BV-WTR")).get("items").get(0);
+        assertThat(water.get("counterItem").asBoolean()).isTrue();
+        assertThat(water.has("stationId")).isFalse();
+        // the same row again is unchanged; a station number makes it a kitchen item again
+        assertThat(importOk("MENU_ITEMS", csv(head, "BV-WTR,Bottled water,Rice & Curry,C,150.00")).get("counts").toString()).contains("\"unchanged\":1");
+        importOk("MENU_ITEMS", csv(head, "BV-WTR,Bottled water,Rice & Curry,3,150.00"));
+        JsonNode kitchen = body(doGet(owner, "/menu-items/" + water.get("id").asText()));
+        assertThat(kitchen.get("counterItem").asBoolean()).isFalse();
+        assertThat(kitchen.get("stationName").asText()).isEqualTo("Kitchen 3");
+        // anything else is still a cell error
+        JsonNode errors = errorsOf("MENU_ITEMS", csv(head, "BV-X,Bad,Rice & Curry,X,10.00"));
+        assertThat(hasError(errors, 2, "station", "not a whole number")).isTrue();
     }
 
     @Test

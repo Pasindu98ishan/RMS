@@ -15,7 +15,7 @@ import org.springframework.jdbc.datasource.init.ScriptUtils;
 import org.springframework.stereotype.Component;
 
 /**
- * Truncates all tables and re-runs the seed migrations (V2, V6, V9). Uses the migration (schema owner) credentials,
+ * Truncates all tables and re-runs the seed migrations (V2, V6, V9, V11). Uses the migration (schema owner) credentials,
  * because the app role may not TRUNCATE (and the audit log is append-only for it).
  */
 @Component
@@ -26,7 +26,8 @@ public class DatabaseReset {
     static final List<String> SEEDS = List.of(
             "db/migration/V2__seed_branch_permissions_roles_settings.sql",
             "db/migration/V6__seed_menu_floor.sql",
-            "db/migration/V9__seed_login_any_device.sql");
+            "db/migration/V9__seed_login_any_device.sql",
+            "db/migration/V11__seed_m12.sql");
 
     private final DataSource ownerDataSource;
 

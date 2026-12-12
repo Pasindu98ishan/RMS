@@ -1,5 +1,6 @@
 package com.santhula.rms.architecture;
 
+import com.santhula.rms.common.web.NotYetImplemented;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.tngtech.archunit.core.domain.JavaClass;
@@ -100,13 +101,16 @@ class PermissionContractTest {
                     continue;
                 }
                 Method impl = controller.getMethod(m.getName(), m.getParameterTypes());
+                if (impl.isAnnotationPresent(NotYetImplemented.class)) {
+                    continue; // a stub the generated interface forces; must stay in not-yet-implemented-operations.txt
+                }
                 implemented.put(op.operationId(), impl);
             }
         }
 
         for (var entry : SPEC_OPERATIONS.entrySet()) {
             String operationId = entry.getKey();
-            String permission = (String) entry.getValue().get("x-permission");
+            Object permission = entry.getValue().get("x-permission");
             Method impl = implemented.get(operationId);
             if (impl == null) {
                 if (!allowed.contains(operationId)) {
@@ -131,7 +135,14 @@ class PermissionContractTest {
             }
         }
         assertThat(problems).isEmpty();
-        assertThat(SPEC_OPERATIONS).hasSize(81);
+        assertThat(SPEC_OPERATIONS).hasSize(121);
+    }
+
+    static String expected(Object permission, String xAuth) {
+        if (permission instanceof List<?> many) {
+            return "hasAnyAuthority(" + many.stream().map(p -> "'" + p + "'").collect(java.util.stream.Collectors.joining(",")) + ")";
+        }
+        return expected((String) permission, xAuth);
     }
 
     static String expected(String permission, String xAuth) {

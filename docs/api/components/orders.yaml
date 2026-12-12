@@ -1,0 +1,717 @@
+# Orders module (M1.2, docs/requirements/m1.2-scope.md): the order aggregate for DINE_IN, TAKEAWAY, DELIVERY and
+# CREDIT, its lines and modifiers, KOTs created by "send", table status and delivery dispatch.
+# The server calculates every amount (§3.9); clients only display them. Money is a `Money` string ("450.00").
+# Data that belongs to one kind of order is in its own object (`dineIn`, `takeaway`, `delivery`), like the
+# order_dine_in / order_takeaway / order_delivery tables. A CREDIT order uses the object of its `serviceMode`.
+components:
+  schemas:
+    # ------------------------------------------------------------------ enums
+    OrderType:
+      type: string
+      description: Kind of order (P1-ORD-01). CREDIT follows the rules of its `serviceMode` (§3.8).
+      enum: [DINE_IN, TAKEAWAY, DELIVERY, CREDIT]
+    ServiceMode:
+      type: string
+      description: How a CREDIT order is served. Required on CREDIT orders, not allowed on others.
+      enum: [DINE_IN, TAKEAWAY, DELIVERY]
+    OrderStatus:
+      type: string
+      description: >-
+        Order status (P1-ORD-09). Every status of Phase 1 is listed now so the enum does not change later; M1.2
+        reaches OPEN, SENT_TO_KITCHEN, SERVED, ASSIGNED, PICKED_UP, DELIVERED and MERGED. The UI decides what to
+        offer from `allowedActions`, never from the status.
+      enum: [OPEN, SENT_TO_KITCHEN, PREPARING, READY, SERVED, ASSIGNED, PICKED_UP, DELIVERED, BILLED, BILL_PRINTED,
+             PAID, HANDED_OVER, SETTLED, CHARGED_TO_ACCOUNT, CLOSED, MERGED, VOID]
+    LineStatus:
+      type: string
+      description: PENDING until the line is sent to the kitchen, then SENT. CANCELLED lines stay on the order for history.
+      enum: [PENDING, SENT, CANCELLED]
+    KotStatus:
+      type: string
+      description: Kitchen ticket status. Always NEW in M1.2; the kitchen screen moves it on in M1.3.
+      enum: [NEW, PREPARING, READY, HANDED_OVER, CANCELLED]
+    TableStatus:
+      type: string
+      description: >-
+        Derived, not stored (§3.12). FREE = no open dine-in order; OCCUPIED = at least one; BILL_PRINTED (M1.4) =
+        a bill of an open order on the table is printed.
+      enum: [FREE, OCCUPIED, BILL_PRINTED]
+    KitchenReady:
+      type: boolean
+      description: >-
+        M1.3 (P1-KDS-03): the order has at least one READY KOT and none still NEW or PREPARING, so it can be handed over.
+        Dine-in orders keep their status while the food is ready (the flag and the ORDER_READY event carry it); takeaway
+        and delivery orders also become READY. False again once every KOT is HANDED_OVER. Counter lines (CR-3) never
+        count. A takeaway / delivery order whose sent lines are all counter lines (no KOT) is READY at send and
+        kitchenReady = true; a dine-in one is SERVED at send and kitchenReady = false.
+    OrderAction:
+      type: string
+      description: >-
+        Actions the caller may take on the order now, from the state machine and the caller's permissions
+        (P1-ORD-09). The UI shows only these. Later milestones add values (pay, print bill, void…); clients
+        ignore values they do not know.
+      enum: [UPDATE_ORDER, ADD_LINE, EDIT_LINES, CHANGE_PRICE_LIST, SEND_TO_KITCHEN, MARK_SERVED, HOLD, RECALL,
+             MOVE_TABLE, MERGE, SPLIT, ASSIGN_RIDER, MARK_PICKED_UP, MARK_DELIVERED]
+
+    # ------------------------------------------------------------------ small shared pieces
+    Quantity:
+      type: integer
+      description: Whole units, 1-999 in Phase 1 (stored with 3 decimals for later).
+      minimum: 1
+      maximum: 999
+      examples: [2]
+    OrderNote:
+      type: string
+      description: Kitchen note for the line, printed on the KOT.
+      maxLength: 200
+      examples: ['Less spicy']
+    TokenNo:
+      type: string
+      description: >-
+        Takeaway token, assigned by the server when a TAKEAWAY order (or a CREDIT order served TAKEAWAY) is created:
+        1, 2, 3 ... per business day, gap-free (CR-1, client decision 10). Read-only: it is never sent in a request.
+        Orders created before 0.6.0 keep the token that was typed then.
+      minLength: 1
+      maxLength: 20
+      examples: ['17']
+
+    # ------------------------------------------------------------------ type-specific parts (requests)
+    DineInDetailsInput:
+      type: object
+      description: Required on DINE_IN orders and CREDIT orders served DINE_IN (P1-DIN-01).
+      required: [tableId, guests]
+      properties:
+        tableId:
+          type: string
+          format: uuid
+          description: Must be an active, FREE table (409 TABLE_OCCUPIED otherwise).
+        guests:
+          type: integer
+          minimum: 1
+          maximum: 999
+          examples: [4]
+        waiterName:
+          type: string
+          maxLength: 100
+          examples: ['Kamal']
+    UpdateDineInDetailsInput:
+      type: object
+      description: The table is changed with moveOrderTable, not here.
+      required: [guests]
+      properties:
+        guests:
+          type: integer
+          minimum: 1
+          maximum: 999
+        waiterName:
+          type: string
+          maxLength: 100
+    TakeawayDetailsInput:
+      type: object
+      description: >-
+        Optional on TAKEAWAY orders and CREDIT orders served TAKEAWAY: the server gives every such order a token number
+        (P1-TKW-01, CR-1), so a name is never needed. Not allowed on other service modes (422). Since 0.6.0 there is no
+        `tokenNo` here.
+      properties:
+        takeawayName:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Optional customer name the cashier may type.
+          examples: ['Sunil']
+    DeliveryDetailsInput:
+      type: object
+      description: >-
+        Required on DELIVERY orders and CREDIT orders served DELIVERY (P1-DEL-01). Name and phone come from the
+        customer record. The fee is copied from the area when the order is created or the area is changed.
+      required: [address, deliveryAreaId]
+      properties:
+        address:
+          type: string
+          minLength: 1
+          maxLength: 300
+          description: Where this order goes; pre-filled from the customer and may differ.
+          examples: ['12 Temple Road, Netolpitiya']
+        deliveryAreaId:
+          type: string
+          format: uuid
+          description: An active delivery area.
+
+    # ------------------------------------------------------------------ order requests
+    CreateOrderRequest:
+      type: object
+      description: >-
+        A new order starts OPEN (a cart) with no lines. Send exactly the type-specific object the type needs
+        (`dineIn`, `takeaway` or `delivery`; for CREDIT the one of its `serviceMode`); any other is 422.
+      required: [orderType]
+      properties:
+        orderType:
+          $ref: '#/components/schemas/OrderType'
+        serviceMode:
+          $ref: '#/components/schemas/ServiceMode'
+        priceList:
+          $ref: './menu.yaml#/components/schemas/PriceList'
+        customerId:
+          type: string
+          format: uuid
+          description: >-
+            Required on DELIVERY and CREDIT orders, optional on others. A CREDIT order needs an ACTIVE customer
+            (409 CUSTOMER_BLOCKED).
+        dineIn:
+          $ref: '#/components/schemas/DineInDetailsInput'
+        takeaway:
+          $ref: '#/components/schemas/TakeawayDetailsInput'
+        delivery:
+          $ref: '#/components/schemas/DeliveryDetailsInput'
+    UpdateOrderRequest:
+      type: object
+      description: >-
+        Full replacement of the order header (type, price list and table are changed by their own operations).
+        Send the type-specific object of this order; an optional field left out is cleared.
+      required: [version]
+      properties:
+        customerId:
+          type: string
+          format: uuid
+          description: Required on DELIVERY and CREDIT orders.
+        dineIn:
+          $ref: '#/components/schemas/UpdateDineInDetailsInput'
+        takeaway:
+          $ref: '#/components/schemas/TakeawayDetailsInput'
+        delivery:
+          $ref: '#/components/schemas/DeliveryDetailsInput'
+        version:
+          type: integer
+          description: Order version from the last GET.
+    CustomItemInput:
+      type: object
+      description: >-
+        An open item not on the menu (P1-ORD-05). Needs ORDER_CUSTOM_ITEM. Either a kitchen station or `counterItem: true`
+        (handed over by the cashier, no KOT, CR-3): a station on a counter item, or neither, is 422 on
+        `customItem.kitchenStationId`.
+      required: [description, unitPrice]
+      properties:
+        description:
+          type: string
+          minLength: 1
+          maxLength: 200
+          examples: ['Birthday cake cutting']
+        unitPrice:
+          $ref: './common.yaml#/components/schemas/Money'
+        kitchenStationId:
+          type: string
+          format: uuid
+          description: An active kitchen station. Leave out for a counter item.
+        counterItem:
+          type: boolean
+          description: Defaults to false.
+    AddOrderLineRequest:
+      type: object
+      description: >-
+        Send `menuItemId` for a menu item or `customItem` for an open item, not both. The name, price (from the
+        order's price list) and modifier deltas are copied onto the line. 409 ITEM_UNAVAILABLE for an inactive,
+        sold-out or inactive-category item; 422 when a FOREIGN order's item has no foreign price, when a custom
+        price is not above zero, or when a modifier group's rules are broken (the message names the group).
+      required: [qty, version]
+      properties:
+        menuItemId:
+          type: string
+          format: uuid
+        customItem:
+          $ref: '#/components/schemas/CustomItemInput'
+        qty:
+          $ref: '#/components/schemas/Quantity'
+        modifierOptionIds:
+          type: array
+          uniqueItems: true
+          description: Chosen options of the item's modifier groups. Omitted = none.
+          items:
+            type: string
+            format: uuid
+        note:
+          $ref: '#/components/schemas/OrderNote'
+        version:
+          type: integer
+          description: Order version from the last GET.
+    UpdateOrderLineRequest:
+      type: object
+      description: Full replacement of a PENDING line's quantity, modifiers and note (409 LINE_NOT_EDITABLE otherwise).
+      required: [qty, version]
+      properties:
+        qty:
+          $ref: '#/components/schemas/Quantity'
+        modifierOptionIds:
+          type: array
+          uniqueItems: true
+          description: Full replacement of the chosen options. Omitted = none.
+          items:
+            type: string
+            format: uuid
+        note:
+          $ref: '#/components/schemas/OrderNote'
+        version:
+          type: integer
+          description: Order version from the last GET.
+    ChangePriceListRequest:
+      type: object
+      description: >-
+        Before any line is sent: free. After a line is sent: `approval` by a user holding
+        ORDER_PRICE_LIST_CHANGE_SENT (403 APPROVAL_REQUIRED without it). Every non-cancelled line is re-priced.
+      required: [priceList, version]
+      properties:
+        priceList:
+          $ref: './menu.yaml#/components/schemas/PriceList'
+        reason:
+          type: string
+          maxLength: 500
+          description: Shown in the audit log; recommended when an approval is given.
+        approval:
+          $ref: './common.yaml#/components/schemas/Approval'
+        version:
+          type: integer
+          description: Order version from the last GET.
+    OrderVersionRequest:
+      type: object
+      description: Body of an action that needs nothing but the order's version (send, served, hold, recall, picked up, delivered).
+      required: [version]
+      properties:
+        version:
+          type: integer
+          description: Order version from the last GET.
+    MoveOrderTableRequest:
+      type: object
+      required: [tableId, version]
+      properties:
+        tableId:
+          type: string
+          format: uuid
+          description: An active, FREE table (409 TABLE_OCCUPIED otherwise).
+        version:
+          type: integer
+          description: Order version from the last GET.
+    MergeOrdersRequest:
+      type: object
+      description: >-
+        Moves every non-cancelled line of this order onto the target order; this order becomes MERGED. Both must
+        be open dine-in orders with the same price list (409 PRICE_LIST_MISMATCH).
+      required: [targetOrderId, version, targetVersion]
+      properties:
+        targetOrderId:
+          type: string
+          format: uuid
+        version:
+          type: integer
+          description: Version of this (source) order.
+        targetVersion:
+          type: integer
+          description: Version of the target order.
+    SplitOrderRequest:
+      type: object
+      description: >-
+        Moves the chosen PENDING or SENT lines to a new dine-in order on the same table or another FREE table
+        (§3.12, Q-M12-5). At least one line must stay on this order.
+      required: [lineIds, tableId, guests, version]
+      properties:
+        lineIds:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items:
+            type: string
+            format: uuid
+        tableId:
+          type: string
+          format: uuid
+          description: This order's table, or another FREE table.
+        guests:
+          type: integer
+          minimum: 1
+          maximum: 999
+          description: Guests on the new order.
+        version:
+          type: integer
+          description: Order version from the last GET.
+    AssignRiderRequest:
+      type: object
+      description: >-
+        Allowed from SENT_TO_KITCHEN, PREPARING or READY (§3.7). Assigning again replaces the rider until the
+        order is picked up.
+      required: [riderId, version]
+      properties:
+        riderId:
+          type: string
+          format: uuid
+          description: An active rider.
+        version:
+          type: integer
+          description: Order version from the last GET.
+
+    # ------------------------------------------------------------------ order responses
+    OrderCustomer:
+      type: object
+      description: The customer record linked to the order (read from the customer, not copied).
+      required: [id, name, phone, address]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          examples: ['Nimali Silva']
+        phone:
+          type: string
+          examples: ['0771234567']
+        address:
+          type: string
+        company:
+          type: string
+    OrderRider:
+      type: object
+      required: [id, name, phone]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+          examples: ['Ruwan']
+        phone:
+          type: string
+    OrderDineIn:
+      type: object
+      required: [tableId, tableNumber, guests]
+      properties:
+        tableId:
+          type: string
+          format: uuid
+        tableNumber:
+          $ref: './floor.yaml#/components/schemas/TableNumber'
+        guests:
+          type: integer
+        waiterName:
+          type: string
+    OrderTakeaway:
+      type: object
+      description: Present on takeaway orders. Every order created since 0.6.0 has a `tokenNo`; the name is optional.
+      properties:
+        takeawayName:
+          type: string
+        tokenNo:
+          $ref: '#/components/schemas/TokenNo'
+    OrderDelivery:
+      type: object
+      required: [address, deliveryAreaId, deliveryAreaName, deliveryFee]
+      properties:
+        address:
+          type: string
+        deliveryAreaId:
+          type: string
+          format: uuid
+        deliveryAreaName:
+          type: string
+          examples: ['Netolpitiya town']
+        deliveryFee:
+          $ref: './common.yaml#/components/schemas/Money'
+        rider:
+          $ref: '#/components/schemas/OrderRider'
+    OrderLineModifier:
+      type: object
+      required: [modifierOptionId, name, priceDelta]
+      properties:
+        modifierOptionId:
+          type: string
+          format: uuid
+        name:
+          type: string
+          description: Option name when the line was added.
+          examples: ['Extra cheese']
+        priceDelta:
+          $ref: './common.yaml#/components/schemas/Money'
+    OrderLine:
+      type: object
+      description: >-
+        One line with the snapshots taken when it was added (name, unit price, modifier deltas).
+        lineAmount = qty × (unitPrice + modifiersTotal).
+      required: [id, lineNo, custom, counterItem, name, qty, unitPrice, modifiers, modifiersTotal, lineAmount, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        lineNo:
+          type: integer
+          minimum: 1
+        menuItemId:
+          type: string
+          format: uuid
+          description: Absent on a custom item.
+        custom:
+          type: boolean
+        name:
+          type: string
+          description: Item name (or the custom description) when the line was added.
+          examples: ['Chicken Fried Rice']
+        counterItem:
+          type: boolean
+          description: >-
+            Snapshot taken when the line was added (CR-3): a counter item makes no KOT; once SENT the POS shows it as
+            "from counter" for the cashier to hand over.
+        kitchenStationId:
+          type: string
+          format: uuid
+          description: The station that prepares the line; absent on a counter item.
+        qty:
+          $ref: '#/components/schemas/Quantity'
+        unitPrice:
+          $ref: './common.yaml#/components/schemas/Money'
+        modifiers:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderLineModifier'
+        modifiersTotal:
+          $ref: './common.yaml#/components/schemas/Money'
+        lineAmount:
+          $ref: './common.yaml#/components/schemas/Money'
+        note:
+          $ref: '#/components/schemas/OrderNote'
+        status:
+          $ref: '#/components/schemas/LineStatus'
+    KotLine:
+      type: object
+      required: [orderLineId, name, qty, cancelled]
+      properties:
+        orderLineId:
+          type: string
+          format: uuid
+        name:
+          type: string
+        qty:
+          $ref: '#/components/schemas/Quantity'
+        note:
+          $ref: '#/components/schemas/OrderNote'
+        modifierNames:
+          type: array
+          items:
+            type: string
+        cancelled:
+          type: boolean
+    Kot:
+      type: object
+      description: >-
+        Kitchen order ticket: one per station per send (P1-KOT-01). A later send makes a new KOT for the new
+        lines only. KOTs stay with the order they were sent from, even after merge or split.
+      required: [id, kotNo, kitchenStationId, kitchenStationName, status, sentAt, lines]
+      properties:
+        id:
+          type: string
+          format: uuid
+        resent:
+          type: boolean
+          description: True on a copy made by resendKot (M1.3).
+        kotNo:
+          type: integer
+          minimum: 1
+          description: Restarts at 1 each business day.
+        kitchenStationId:
+          type: string
+          format: uuid
+        kitchenStationName:
+          type: string
+        status:
+          $ref: '#/components/schemas/KotStatus'
+        sentAt:
+          type: string
+          format: date-time
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/KotLine'
+    Order:
+      type: object
+      description: >-
+        The full order. total = subtotal + serviceCharge − discountTotal + taxTotal + delivery fee (if any).
+        discountTotal and taxTotal are 0.00 until M1.4 (ADR-002, client decision: no tax for now).
+      required: [id, orderNo, businessDate, orderType, status, priceList, held, kitchenReady, terminal, lines, kots, subtotal,
+                 serviceChargeRate, serviceCharge, discountTotal, taxRate, taxTotal, total, allowedActions,
+                 createdBy, createdAt, updatedAt, version]
+      properties:
+        id:
+          type: string
+          format: uuid
+        orderNo:
+          type: integer
+          minimum: 1
+          description: Restarts at 1 each business day.
+          examples: [42]
+        businessDate:
+          type: string
+          format: date
+        orderType:
+          $ref: '#/components/schemas/OrderType'
+        serviceMode:
+          $ref: '#/components/schemas/ServiceMode'
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        priceList:
+          $ref: './menu.yaml#/components/schemas/PriceList'
+        held:
+          type: boolean
+        kitchenReady:
+          $ref: '#/components/schemas/KitchenReady'
+        terminal:
+          $ref: './common.yaml#/components/schemas/TerminalRef'
+        orderingPoint:
+          $ref: './floor.yaml#/components/schemas/OrderingPoint'
+        customer:
+          $ref: '#/components/schemas/OrderCustomer'
+        dineIn:
+          $ref: '#/components/schemas/OrderDineIn'
+        takeaway:
+          $ref: '#/components/schemas/OrderTakeaway'
+        delivery:
+          $ref: '#/components/schemas/OrderDelivery'
+        mergedIntoOrderId:
+          type: string
+          format: uuid
+          description: Present when status is MERGED.
+        lines:
+          type: array
+          description: All lines including CANCELLED ones, by lineNo.
+          items:
+            $ref: '#/components/schemas/OrderLine'
+        kots:
+          type: array
+          description: KOTs sent from this order, oldest first.
+          items:
+            $ref: '#/components/schemas/Kot'
+        subtotal:
+          $ref: './common.yaml#/components/schemas/Money'
+        serviceChargeRate:
+          $ref: './common.yaml#/components/schemas/Rate'
+        serviceCharge:
+          $ref: './common.yaml#/components/schemas/Money'
+        discountTotal:
+          $ref: './common.yaml#/components/schemas/Money'
+        taxRate:
+          $ref: './common.yaml#/components/schemas/Rate'
+        taxTotal:
+          $ref: './common.yaml#/components/schemas/Money'
+        total:
+          $ref: './common.yaml#/components/schemas/Money'
+        allowedActions:
+          type: array
+          uniqueItems: true
+          items:
+            $ref: '#/components/schemas/OrderAction'
+        createdBy:
+          $ref: './common.yaml#/components/schemas/UserRef'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        version:
+          type: integer
+    OrderSummary:
+      type: object
+      description: One row of the open / held orders list.
+      required: [id, orderNo, orderType, status, priceList, held, kitchenReady, terminal, lineCount, total, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        orderNo:
+          type: integer
+        orderType:
+          $ref: '#/components/schemas/OrderType'
+        serviceMode:
+          $ref: '#/components/schemas/ServiceMode'
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        priceList:
+          $ref: './menu.yaml#/components/schemas/PriceList'
+        held:
+          type: boolean
+        kitchenReady:
+          $ref: '#/components/schemas/KitchenReady'
+        terminal:
+          $ref: './common.yaml#/components/schemas/TerminalRef'
+        tableId:
+          type: string
+          format: uuid
+        tableNumber:
+          $ref: './floor.yaml#/components/schemas/TableNumber'
+        customerName:
+          type: string
+        takeawayName:
+          type: string
+        tokenNo:
+          $ref: '#/components/schemas/TokenNo'
+        riderName:
+          type: string
+        lineCount:
+          type: integer
+          minimum: 0
+          description: Non-cancelled lines.
+        total:
+          $ref: './common.yaml#/components/schemas/Money'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    OrderSummaryPage:
+      allOf:
+        - $ref: './common.yaml#/components/schemas/PageMeta'
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/OrderSummary'
+    SplitOrderResult:
+      type: object
+      required: [source, created]
+      properties:
+        source:
+          $ref: '#/components/schemas/Order'
+        created:
+          $ref: '#/components/schemas/Order'
+
+    # ------------------------------------------------------------------ table status
+    TableOrderRef:
+      type: object
+      required: [orderId, orderNo, status, guests, total]
+      properties:
+        orderId:
+          type: string
+          format: uuid
+        orderNo:
+          type: integer
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        guests:
+          type: integer
+        total:
+          $ref: './common.yaml#/components/schemas/Money'
+    TableStatusEntry:
+      type: object
+      description: >-
+        Live status of one active table (P1-DIN-04). A table can hold more than one open order only after a split
+        onto the same table.
+      required: [tableId, tableNumber, status, orders]
+      properties:
+        tableId:
+          type: string
+          format: uuid
+        tableNumber:
+          $ref: './floor.yaml#/components/schemas/TableNumber'
+        status:
+          $ref: '#/components/schemas/TableStatus'
+        orders:
+          type: array
+          description: Open dine-in orders on the table, oldest first. Empty when FREE.
+          items:
+            $ref: '#/components/schemas/TableOrderRef'

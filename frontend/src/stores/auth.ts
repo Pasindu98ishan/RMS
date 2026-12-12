@@ -47,6 +47,8 @@ export const useAuthStore = defineStore('auth', () => {
   const endedReason = ref<EndedReason | null>(null)
 
   const isAuthenticated = computed(() => status.value === 'authenticated')
+  /** For the STOMP CONNECT header (read at every reconnect). */
+  const accessToken = computed(() => tokens.value?.accessToken ?? null)
   const isPersonal = computed(() => sessionType.value === 'PERSONAL')
   const isTerminalSession = computed(() => sessionType.value === 'TERMINAL')
   const permissionList = computed(() => [...permissions.value])
@@ -203,6 +205,7 @@ export const useAuthStore = defineStore('auth', () => {
     idleTimeoutMinutes,
     endedReason,
     isAuthenticated,
+    accessToken,
     permissions,
     permissionList,
     has,

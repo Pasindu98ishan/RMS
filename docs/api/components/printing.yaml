@@ -1,0 +1,128 @@
+# Printing module (M1.3, ADR-003, ADR-009): the print queue of each POS terminal and the receipt document the print agent
+# renders to ESC/POS. The server builds the document (layout of P1-BILL-07); the agent only draws it (scope §3.9).
+components:
+  schemas:
+    PrintJobType:
+      type: string
+      description: RECEIPT is a bill receipt (M1.4). TEST is the test receipt that checks the whole path. Report types come later.
+      enum: [RECEIPT, TEST]
+    PrintJobStatus:
+      type: string
+      description: >-
+        QUEUED (waiting for the agent) to SENT (pushed to the connected agent) to PRINTED or FAILED. FAILED can be
+        retried (back to QUEUED).
+      enum: [QUEUED, SENT, PRINTED, FAILED]
+    PrintAckStatus:
+      type: string
+      description: What the agent reports.
+      enum: [PRINTED, FAILED]
+    ReceiptAlign:
+      type: string
+      enum: [LEFT, CENTER, RIGHT]
+    ReceiptElementType:
+      type: string
+      description: >-
+        TEXT: one line (or wrapped lines) with `align` / `bold` / `large`. COLUMNS: `left` text and `right` text on one
+        line, the gap filled with spaces (item and amount). RULE: a full-width line of `char` (default "-").
+        FEED: `lines` empty lines. CUT: cut the paper. DRAWER_KICK: open the cash drawer.
+      enum: [TEXT, COLUMNS, RULE, FEED, CUT, DRAWER_KICK]
+    ReceiptElement:
+      type: object
+      required: [type]
+      properties:
+        type:
+          $ref: '#/components/schemas/ReceiptElementType'
+        text:
+          type: string
+          maxLength: 200
+          description: TEXT.
+        left:
+          type: string
+          maxLength: 100
+          description: COLUMNS.
+        right:
+          type: string
+          maxLength: 100
+          description: COLUMNS.
+        align:
+          $ref: '#/components/schemas/ReceiptAlign'
+        bold:
+          type: boolean
+        large:
+          type: boolean
+          description: Double width and height (the restaurant name, the total).
+        char:
+          type: string
+          minLength: 1
+          maxLength: 1
+          description: RULE; default "-".
+        lines:
+          type: integer
+          minimum: 1
+          maximum: 10
+          description: FEED.
+    ReceiptDocument:
+      type: object
+      description: >-
+        What the agent prints. `width` is the character width of the paper (48 for 80 mm, font A). Text is plain
+        English; the agent uses the printer's text mode (no images). Elements are drawn in order.
+      required: [version, width, elements]
+      properties:
+        version:
+          type: integer
+          examples: [1]
+        width:
+          type: integer
+          minimum: 16
+          maximum: 64
+          examples: [48]
+        elements:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReceiptElement'
+    PrintJob:
+      type: object
+      description: One print job (P1-BILL-05). The payload is included for the agent and for retry; the POS list leaves it out.
+      required: [id, terminalId, terminalName, type, status, attempts, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The agent prints a given id once (it remembers the last ones).
+        terminalId:
+          type: string
+          format: uuid
+        terminalName:
+          type: string
+        type:
+          $ref: '#/components/schemas/PrintJobType'
+        status:
+          $ref: '#/components/schemas/PrintJobStatus'
+        attempts:
+          type: integer
+          minimum: 0
+          description: How many times the job was sent to the agent.
+        error:
+          type: string
+          description: The agent's error text (or "No print agent connected") when FAILED.
+        document:
+          $ref: '#/components/schemas/ReceiptDocument'
+        createdAt:
+          type: string
+          format: date-time
+        sentAt:
+          type: string
+          format: date-time
+        printedAt:
+          type: string
+          format: date-time
+    AckPrintJobRequest:
+      type: object
+      description: The agent's report. `error` is required (1-500 characters) when `status` is FAILED.
+      required: [status]
+      properties:
+        status:
+          $ref: '#/components/schemas/PrintAckStatus'
+        error:
+          type: string
+          maxLength: 500

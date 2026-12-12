@@ -19,6 +19,9 @@ Rules every endpoint follows. The contract is OpenAPI 3.1 in `docs/api/`, writte
 - Permissions checked server-side with `@PreAuthorize("hasAuthority('ORDER_CREATE')")`. Codes in [`../security/roles-permissions.md`](../security/roles-permissions.md).
 
 ## Approvals (manager / owner PIN)
+`x-permission` is one code, or a list meaning "any of these" (M1.3, e.g. `[KDS_OPERATE, KDS_VIEW_ALL]`); the server checks it with `hasAnyAuthority`. Operations called by the print agent (no user, ADR-009) are `security: []`, `x-permission: PUBLIC` and `x-device-auth: true`: they prove the terminal with the headers `X-Terminal-Id` + `X-Device-Token` (401 `AGENT_UNAUTHORIZED`).
+
+An operation that can need approval declares `x-approval: MANAGER` (or `OWNER`) and `x-approval-permission: <CODE>`, the permission the approver must hold (checked against the approver's PIN, 403 `APPROVAL_INVALID` otherwise). Some approvals are conditional (e.g. the price list change needs one only after a line is sent); the operation description says when.
 Actions that need approval take an `approval` object in the same request:
 ```json
 { "reason": "Customer changed mind", "comment": "…",
@@ -27,6 +30,7 @@ Actions that need approval take an `approval` object in the same request:
 Server verifies PIN + approver permission in the same transaction. Errors: `APPROVAL_REQUIRED` (403), `APPROVAL_INVALID` (403), `PIN_LOCKED` (423).
 
 ## Idempotency
+(M1.2 decisions) A missing `Idempotency-Key` header is a malformed request: 400. The same key sent again while the first request is still running waits for it and returns the same response (the key is locked per user and endpoint), so a double submit still creates one record. The same key with a different body is 422 `IDEMPOTENCY_MISMATCH`. A request that fails stores nothing, so a retry runs again.
 `POST` that create orders, payments, refunds, settlements, petty cash entries **require** `Idempotency-Key: <uuid>`. Same key + same body within 24 h → the original response is returned; same key + different body → 422 `IDEMPOTENCY_MISMATCH`.
 
 ## Concurrency

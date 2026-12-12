@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -30,17 +31,24 @@ public class OperationPermissions {
     static final String SPEC = "openapi/openapi.bundled.yaml";
     private static final Set<String> METHODS = Set.of("get", "put", "post", "delete", "patch", "head", "options");
 
-    public record Rule(String operationId, String permission, String auth, boolean terminalRequired) {
+    /**
+     * {@code permissions} is one code, or several meaning "any of these" (x-permission as a list, M1.3).
+     */
+    public record Rule(String operationId, List<String> permissions, String auth, boolean terminalRequired) {
         public Rule(String operationId, String permission, String auth) {
-            this(operationId, permission, auth, false);
+            this(operationId, List.of(permission), auth, false);
+        }
+
+        public Rule(String operationId, String permission, String auth, boolean terminalRequired) {
+            this(operationId, List.of(permission), auth, terminalRequired);
         }
 
         public boolean isPublic() {
-            return PUBLIC.equals(permission) || INLINE_CREDENTIALS.equals(auth);
+            return permissions.contains(PUBLIC) || INLINE_CREDENTIALS.equals(auth);
         }
 
         public boolean authenticatedOnly() {
-            return AUTHENTICATED.equals(permission);
+            return permissions.contains(AUTHENTICATED);
         }
     }
 
@@ -76,8 +84,10 @@ public class OperationPermissions {
                     }
                     Map<String, Object> operation = (Map<String, Object>) op.getValue();
                     String id = (String) operation.get("operationId");
-                    String permission = (String) operation.get("x-permission");
-                    if (id == null || permission == null) {
+                    Object raw = operation.get("x-permission");
+                    List<String> permission = raw instanceof String one ? List.of(one)
+                            : raw instanceof List<?> many ? many.stream().map(String::valueOf).toList() : null;
+                    if (id == null || permission == null || permission.isEmpty()) {
                         throw new IllegalStateException("Operation without operationId / x-permission in " + SPEC);
                     }
                     Object terminal = operation.get("x-terminal");

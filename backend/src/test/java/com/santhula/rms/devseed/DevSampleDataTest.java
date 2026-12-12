@@ -40,7 +40,10 @@ class DevSampleDataTest {
         List<ItemRow> items = DevSampleData.items();
         assertThat(items.size()).isBetween(40, 50);
         assertThat(items.stream().filter(i -> i.foreignPrice() != null).count()).isBetween(20L, 30L);
-        assertThat(items.stream().map(ItemRow::station).collect(Collectors.toSet())).containsExactlyInAnyOrder(1, 2, 3);
+        assertThat(items.stream().filter(i -> !i.counterItem()).map(ItemRow::station).collect(Collectors.toSet())).containsExactlyInAnyOrder(1, 2, 3);
+        // CR-3: water and soft drinks are counter items (no station), like a C in the import file
+        assertThat(items.stream().filter(ItemRow::counterItem).map(ItemRow::code).toList()).containsExactlyInAnyOrder("BV-SDA", "BV-WTR");
+        assertThat(items.stream().filter(ItemRow::counterItem).allMatch(i -> i.station() == null)).isTrue();
     }
 
     @Test

@@ -13,6 +13,8 @@ Answers from the client to the open questions in `PLAN.md` §6. Every entry is d
 | 6 | SMS provider | Open | — | Phase 3 / 4 | — |
 | 7 | Booking cancellation policy for advances | Open | — | Phase 4 | — |
 | 8 | Dates for menu, recipes, tables, staff, supplier spreadsheets | Open | — | M1.1 data load, Phase 2 | — |
+| 10 | Must the cashier type a customer name for takeaway / dine-in? | **No** (project owner, 2026-12-08; confirm with client at UAT). Dine-in needs only table and guests. Takeaway gets an **automatic token number** (1, 2, 3… per business day) shown on the order, KOT and receipt; name and phone are optional. | 2026-12-08 | M1.2 orders, M1.3 | [m1.3-scope §9](requirements/m1.3-scope.md) |
+| 11 | Should drinks such as bottled water or soft drinks go to a kitchen? | **No** (project owner, 2026-12-08). An item can be a **counter item**: it has no kitchen station, makes no kitchen ticket, and the cashier hands it over. | 2026-12-08 | M1.1 menu, M1.3 | [m1.3-scope §9](requirements/m1.3-scope.md) |
 | 9 | Must every user log in from a registered terminal? | **No.** Owner, Manager, Rider, Inventory and HR log in from any device with username and password. Counter (POS) and kitchen devices stay registered terminals; cashier, reception and kitchen staff log in only there. Orders, payments, shifts and kitchen screens need a registered terminal. | 2026-11-24 | M1.0 auth, M1.2+ | [ADR-008](decisions/ADR-008-personal-login-without-terminal.md) |
 
 ## Working assumptions while answers are pending

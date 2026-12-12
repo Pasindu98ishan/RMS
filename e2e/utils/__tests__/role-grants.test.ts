@@ -40,8 +40,8 @@ test.describe('role-grants: table encodes roles-permissions.md', () => {
     }
   });
 
-  test('Phase 1 table has the 38 permission codes of the doc (37 + LOGIN_ANY_DEVICE, ADR-008)', () => {
-    expect(PERMISSIONS.filter((p) => p.phase === 1)).toHaveLength(38);
+  test('Phase 1 table has the 39 permission codes of the doc (37 + LOGIN_ANY_DEVICE, ADR-008 + ORDER_CREATE_NON_DINE_IN, Q-M12-1)', () => {
+    expect(PERMISSIONS.filter((p) => p.phase === 1)).toHaveLength(39);
   });
 
   test('owner holds every Phase 1 permission', () => {
@@ -73,7 +73,9 @@ test.describe('role-grants: table encodes roles-permissions.md', () => {
     expect(grantFor('cashier', 'KDS_VIEW_ALL')).toMatchObject({ granted: true, scope: 'read' });
     expect(grantFor('cashier', 'SHIFT_OPERATE')).toMatchObject({ granted: true, scope: 'own' });
     expect(grantFor('cashier', 'REFUND')?.granted).toBe(false);
-    expect(grantFor('receptionist', 'ORDER_CREATE')).toMatchObject({ granted: true, scope: 'dine-in', defaultOnly: true });
+    expect(grantFor('receptionist', 'ORDER_CREATE')).toMatchObject({ granted: true, scope: 'all', defaultOnly: false });
+    expect(grantFor('receptionist', 'ORDER_CREATE_NON_DINE_IN')?.granted).toBe(false);
+    expect(grantFor('cashier', 'ORDER_CREATE_NON_DINE_IN')?.granted).toBe(true);
     expect(grantFor('receptionist', 'BILL_PAY')).toMatchObject({ granted: true, defaultOnly: true });
     expect(grantFor('receptionist', 'DELIVERY_MANAGE')?.granted).toBe(false);
   });

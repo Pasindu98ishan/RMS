@@ -1,32 +1,106 @@
 <script setup lang="ts">
 /**
  * POS shell (cashier / reception touch PCs, 1366x768). Header: terminal, user, shift status,
- * kitchen status dots, alerts bell (screens.md). Shift and kitchen status are wired in M1.3 / M1.5.
+ * kitchen status dots (live, M1.3), sound, alerts bell (screens.md). Below the header: "Kitchen N
+ * offline" (sound every 30 s) and "Receipt not printed - retry". ORDER_READY shows a toast with a
+ * sound. Shift status is wired in M1.5.
  */
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { RouterLink, RouterView } from 'vue-router'
+import { useToast } from 'primevue/usetoast'
+import SoundPrompt from '@/components/SoundPrompt.vue'
+import SoundToggle from '@/components/SoundToggle.vue'
 import UserMenu from '@/components/UserMenu.vue'
 import TerminalBadge from '@/components/TerminalBadge.vue'
+import { PRINT_JOB_TYPE_LABEL, type PrintJob, type StationConnection } from '@/api/types'
 import { useClock } from '@/composables/useClock'
+import { useNotify } from '@/composables/useNotify'
 import { useAuthStore } from '@/stores/auth'
+import { usePosAlertsStore } from '@/stores/posAlerts'
+import { usePosMenuStore } from '@/stores/posMenu'
+import { useRealtimeStore } from '@/stores/realtime'
 import { ADMIN_AREA, canAccess } from '@/router/access'
 import { formatClock } from '@/utils/time'
 
 const auth = useAuthStore()
+const realtime = useRealtimeStore()
+const posMenu = usePosMenuStore()
+const alerts = usePosAlertsStore()
+const toast = useToast()
+const notify = useNotify()
 const now = useClock(15_000)
+
+let offs: Array<() => void> = []
+// Live updates and alerts for every POS screen, and the menu for the order screen (needs ORDER_CREATE).
+onMounted(() => {
+  offs = [
+    realtime.subscribe((m) => alerts.onRealtime(m)),
+    alerts.onOrderReady((n) =>
+      toast.add({ severity: 'success', summary: 'Order ready', detail: n.text, life: 10_000 }),
+    ),
+  ]
+  realtime.start()
+  void alerts.loadAll()
+  if (auth.has('ORDER_CREATE')) {
+    void posMenu.load().catch(() => undefined)
+    posMenu.startAutoRefresh()
+  }
+})
+onBeforeUnmount(() => {
+  offs.forEach((off) => off())
+  realtime.stop()
+  alerts.reset()
+  posMenu.stopAutoRefresh()
+})
 const clock = computed(() => formatClock(now.value))
 const canAdmin = computed(() => canAccess({ anyOf: ADMIN_AREA }, auth.has))
 
-/** Placeholder until the KDS heartbeat (M1.3) reports station status. */
-const stations = [
-  { key: 'k1', label: 'K1' },
-  { key: 'k2', label: 'K2' },
-  { key: 'k3', label: 'K3' },
-]
+const CONNECTION_TEXT: Record<StationConnection, string> = {
+  ONLINE: 'online',
+  OFFLINE: 'offline',
+  UNKNOWN: 'status unknown',
+}
+
+/** K1..K3 from the server; grey placeholders until it answers. */
+const stations = computed(() =>
+  alerts.stations.length
+    ? alerts.stations.map((s) => ({
+        key: `k${s.stationNumber}`,
+        label: `K${s.stationNumber}`,
+        name: s.stationName,
+        connection: s.connection,
+      }))
+    : [1, 2, 3].map((n) => ({
+        key: `k${n}`,
+        label: `K${n}`,
+        name: `Kitchen ${n}`,
+        connection: 'UNKNOWN' as StationConnection,
+      })),
+)
+
+const offlineText = computed(() =>
+  alerts.offlineStations.map((s) => `Kitchen ${s.stationNumber} (${s.stationName})`).join(', '),
+)
+
+const failedJob = computed(() => alerts.visibleFailedJobs[0] ?? null)
+/** Height the alert bars take, so full-height screens shrink instead of scrolling. */
+const alertsHeight = computed(
+  () => `${(alerts.offlineStations.length ? 52 : 0) + (failedJob.value ? 52 : 0)}px`,
+)
+const canRetry = computed(() => auth.has('BILL_REPRINT'))
+
+async function retry(job: PrintJob) {
+  try {
+    await alerts.retry(job)
+    notify.success('Sent to the printer again')
+  } catch (e) {
+    notify.error(e, 'Could not retry')
+  }
+}
 </script>
 
 <template>
-  <div class="pos touch">
+  <div class="pos touch" :style="{ '--pos-alerts-h': alertsHeight }">
     <header class="pos-bar">
       <RouterLink to="/pos" class="logo" aria-label="POS home" data-testid="nav-pos">RMS</RouterLink>
       <TerminalBadge dark />
@@ -38,15 +112,27 @@ const stations = [
           v-for="s in stations"
           :key="s.key"
           class="kdot"
+          :class="s.connection.toLowerCase()"
           :data-testid="`kitchen-status-${s.key}`"
-          title="Kitchen status arrives in M1.3"
+          :data-state="s.connection"
+          :title="`${s.name}: ${CONNECTION_TEXT[s.connection]}`"
         >
           <span class="dot" aria-hidden="true" />{{ s.label }}
-          <span class="sr-only">status unknown</span>
+          <span class="sr-only">{{ s.name }} {{ CONNECTION_TEXT[s.connection] }}</span>
         </span>
       </div>
+      <span
+        v-if="realtime.state === 'disconnected' || realtime.state === 'connecting'"
+        class="chip chip-warn"
+        role="status"
+        data-testid="realtime-offline"
+        title="Live updates are reconnecting; screens refresh when the connection returns"
+      >
+        <i class="pi pi-wifi" aria-hidden="true" /> Live updates offline
+      </span>
       <div class="spacer" />
       <span class="clock" aria-label="Time in Colombo">{{ clock }}</span>
+      <SoundToggle testid="pos-sound-toggle" compact />
       <button type="button" class="bell" aria-label="Alerts" data-testid="alerts-bell" disabled>
         <i class="pi pi-bell" aria-hidden="true" />
       </button>
@@ -55,9 +141,49 @@ const stations = [
       </RouterLink>
       <UserMenu dark />
     </header>
+    <div
+      v-if="alerts.offlineStations.length"
+      class="alert-bar danger"
+      role="alert"
+      data-testid="kitchen-offline-banner"
+    >
+      <i class="pi pi-exclamation-triangle" aria-hidden="true" />
+      <span
+        ><strong>{{ alerts.offlineStations.length > 1 ? 'Kitchens offline' : 'Kitchen offline' }}:</strong>
+        {{ offlineText }}. New tickets are not reaching that screen - tell the kitchen.</span
+      >
+    </div>
+    <div v-if="failedJob" class="alert-bar warn" role="alert" data-testid="print-failed-banner">
+      <i class="pi pi-print" aria-hidden="true" />
+      <span
+        ><strong>Receipt not printed</strong> ({{ PRINT_JOB_TYPE_LABEL[failedJob.type] }})<template
+          v-if="failedJob.error"
+          >: {{ failedJob.error }}</template
+        ></span
+      >
+      <button
+        v-if="canRetry"
+        type="button"
+        class="bar-btn primary"
+        :disabled="alerts.retrying === failedJob.id"
+        data-testid="print-failed-retry"
+        @click="retry(failedJob)"
+      >
+        <i class="pi pi-refresh" aria-hidden="true" /> Retry
+      </button>
+      <button
+        type="button"
+        class="bar-btn"
+        data-testid="print-failed-later"
+        @click="alerts.snooze(failedJob)"
+      >
+        Later
+      </button>
+    </div>
     <main class="pos-main">
       <RouterView />
     </main>
+    <SoundPrompt testid="pos-sound-enable" />
   </div>
 </template>
 
@@ -119,6 +245,18 @@ const stations = [
   background: #9ca3af;
 }
 
+.kdot.online .dot {
+  background: #22c55e;
+}
+
+.kdot.offline {
+  background: #b91c1c;
+}
+
+.kdot.offline .dot {
+  background: #fecaca;
+}
+
 .spacer {
   flex: 1;
 }
@@ -148,6 +286,50 @@ const stations = [
 
 .bell:disabled {
   opacity: 0.55;
+}
+
+.alert-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 16px;
+  height: 52px;
+  overflow: hidden;
+  font-weight: 600;
+}
+
+.alert-bar span {
+  flex: 1;
+}
+
+.alert-bar.danger {
+  background: var(--rms-danger);
+  color: #fff;
+}
+
+.alert-bar.warn {
+  background: var(--rms-warn-soft);
+  color: #7a3b05;
+  border-bottom: 2px solid var(--rms-warn);
+}
+
+.bar-btn {
+  min-height: 48px;
+  min-width: 88px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.bar-btn.primary {
+  background: var(--rms-warn);
+  border-color: var(--rms-warn);
+  color: #fff;
 }
 
 .pos-main {

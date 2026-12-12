@@ -6,7 +6,7 @@
  */
 import { test, expect } from '../fixtures/test';
 import { createRole, createUser } from '../utils/admin-api';
-import { buildRouteCases } from '../utils/route-permissions';
+import { ROUTE_RULES, buildRouteCases } from '../utils/route-permissions';
 import { SEEDED_ROLES } from '../utils/role-grants';
 
 const pathOf = (url: string) => new URL(url).pathname;
@@ -76,6 +76,6 @@ test.describe('P1-RBAC-03 UI route matrix (generated)', () => {
 
   test('P1-RBAC-03-T09 the matrix covers every seeded role for every route', () => {
     const cases = buildRouteCases();
-    for (const role of SEEDED_ROLES) expect(cases.filter((c) => c.role === role).length).toBe(20);
+    for (const role of SEEDED_ROLES) expect(cases.filter((c) => c.role === role).length).toBe(ROUTE_RULES.length); // 21 routes since /pos/orders (M1.2)
   });
 });

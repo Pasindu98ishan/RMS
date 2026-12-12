@@ -94,6 +94,19 @@ export async function advanceClock(api: ApiClient, minutes: number): Promise<{ n
   return json(await api.withToken(undefined).post('test/clock/advance', { body: { minutes } }));
 }
 
+/** Moves the server clock forward by seconds (test profile, M1.3): exact edges of the 10 s / 30 s / 60 s windows. */
+export async function advanceSeconds(api: ApiClient, seconds: number): Promise<{ now: string; offsetSeconds: number }> {
+  return json(await api.withToken(undefined).post('test/clock/advance', { body: { seconds } }));
+}
+
+/**
+ * Runs the kitchen-offline and stuck-print-job checks now (test profile; the schedulers are off there, so tests call
+ * this after moving the clock). Returns how many stations went offline and how many jobs failed.
+ */
+export async function runMonitors(api: ApiClient): Promise<{ stationsOffline: number; printJobsFailed: number }> {
+  return json(await api.withToken(undefined).post('test/monitors/run'));
+}
+
 export async function resetClock(api: ApiClient): Promise<{ now: string; offsetMinutes: number }> {
   return json(await api.withToken(undefined).post('test/clock/reset'));
 }

@@ -18,6 +18,7 @@ components:
         - FLOOR_MANAGE
         - DATA_IMPORT
         - ORDER_CREATE
+        - ORDER_CREATE_NON_DINE_IN
         - ORDER_VIEW
         - ORDER_CUSTOM_ITEM
         - ORDER_TABLE_OPS

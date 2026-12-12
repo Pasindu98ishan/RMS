@@ -1,2 +1,3 @@
-# Operations that exist in the contract but have no controller yet. Empty: every operation is implemented (M1.1 done).
+# Operations that exist in the contract but have no controller yet.
 # PermissionContractTest fails if an operation listed here IS implemented, or if one that is not listed is missing.
+# M1.2 orders (remove each line when its controller method exists; the file must be empty when M1.2 is done):

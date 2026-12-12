@@ -1,6 +1,7 @@
 # Paths: import (M1.1, P1-IMP-01) - spreadsheet import of categories, menu items, modifier groups and tables.
 # Change log (breaking changes are listed here with the date):
 # - 2026-11-22 v0.2.0 added for M1.1. Not breaking.
+# - 2026-12-09 v0.6.0: the menu_items `station` column also accepts C (counter item, CR-3). Not breaking.
 /import/{importType}/template:
   get:
     tags: [import]
@@ -8,7 +9,7 @@
     summary: 'Download an import template'
     description: >-
       An empty template with the header row and one example row, CSV (UTF-8) by default or XLSX.
-      Columns: categories: name, sort_order | menu_items: code, name, category, station (1-3),
+      Columns: categories: name, sort_order | menu_items: code, name, category, station (1-3, or C for a counter item),
       local_price, foreign_price, modifier_groups (names separated by |), active (Y/N) |
       modifier_groups: group, required (Y/N), min_select, max_select, option, price_delta (one
       row per option) | tables: number, section, seats.

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 /**
- * Create / edit a menu item (P1-MENU-02): code, name, category, exactly one station, local price,
- * optional foreign price, active flag and the ordered modifier groups, all in one request.
+ * Create / edit a menu item (P1-MENU-02): code, name, category, exactly one station (or "Counter
+ * item", CR-3: no kitchen, the station is hidden and cleared), local price, optional foreign price,
+ * active flag and the ordered modifier groups, all in one request.
  */
 import { computed, ref, watch } from 'vue'
 import Dialog from 'primevue/dialog'
@@ -32,6 +33,7 @@ const code = ref('')
 const name = ref('')
 const categoryId = ref('')
 const stationId = ref('')
+const counterItem = ref(false)
 const localPrice = ref<string | null>(null)
 const localInvalid = ref(false)
 const foreignPrice = ref<string | null>(null)
@@ -51,7 +53,8 @@ const loader = useAction(async (id: string) => {
   code.value = i.code
   name.value = i.name
   categoryId.value = i.categoryId
-  stationId.value = i.stationId
+  stationId.value = i.stationId ?? ''
+  counterItem.value = i.counterItem
   localPrice.value = i.localPrice
   foreignPrice.value = i.foreignPrice ?? null
   active.value = i.active
@@ -66,6 +69,7 @@ const saver = useAction(async () => {
     code: code.value,
     name: name.value,
     categoryId: categoryId.value,
+    counterItem: counterItem.value,
     stationId: stationId.value,
     localPrice: localPrice.value as string,
     foreignPrice: foreignPrice.value,
@@ -90,6 +94,7 @@ watch(
     localPrice.value = foreignPrice.value = null
     localInvalid.value = foreignInvalid.value = false
     active.value = true
+    counterItem.value = false
     groupIds.value = []
     if (props.itemId) await loader.run(props.itemId).catch(() => undefined)
   },
@@ -125,7 +130,8 @@ const errors = computed(() => {
       e.code ??= 'Code is 1 to 20 characters: capital letters, digits and dash.'
     if (!name.value.trim()) e.name ??= 'Enter the item name.'
     if (!categoryId.value) e.categoryId ??= 'Choose a category.'
-    if (!stationId.value) e.stationId ??= 'Choose the kitchen station that prepares this item.'
+    if (!counterItem.value && !stationId.value)
+      e.stationId ??= 'Choose the kitchen station that prepares this item.'
     if (localPrice.value === null || localInvalid.value) e.localPrice ??= 'Enter the local price.'
     if (foreignInvalid.value) e.foreignPrice ??= 'Enter the foreign price like 1425.00, or leave it empty.'
   }
@@ -207,7 +213,17 @@ async function reload() {
               <option v-for="c in categoryChoices" :key="c.id" :value="c.id">{{ c.name }}</option>
             </select>
           </FormField>
+          <label class="switch counter">
+            <ToggleSwitch
+              v-model="counterItem"
+              input-id="item-counter"
+              data-testid="item-counter"
+              @update:model-value="(on: boolean) => on && (stationId = '')"
+            />
+            <span>Counter item (no kitchen)</span>
+          </label>
           <FormField
+            v-if="!counterItem"
             label="Kitchen station"
             for="item-station"
             name="stationId"

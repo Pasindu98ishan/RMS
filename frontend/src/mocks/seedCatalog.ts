@@ -133,7 +133,9 @@ export interface MockItem {
   code: string
   name: string
   categoryId: string
-  stationId: string
+  /** Absent on a counter item (CR-3). */
+  stationId?: string
+  counterItem: boolean
   localPrice: string
   foreignPrice?: string
   active: boolean
@@ -188,6 +190,9 @@ export function seedItems(stationIds: readonly string[]): MockItem[] {
     ['BV07', 'Faluda', 4, 3, 650, 975, [size]],
     ['BV08', 'Ceylon tea', 4, 3, 150, null, []],
     ['BV09', 'Coffee', 4, 3, 250, 375, [size]],
+    // CR-3: handed over at the counter, no kitchen (station 0).
+    ['BV10', 'Bottled water', 4, 0, 150, 225, []],
+    ['BV11', 'Soft drink', 4, 0, 250, 375, []],
     ['DS01', 'Watalappan', 5, 3, 450, 675, []],
     ['DS02', 'Curd & treacle', 5, 3, 550, 825, []],
     ['DS03', 'Ice cream (2 scoops)', 5, 3, 400, null, []],
@@ -204,7 +209,8 @@ export function seedItems(stationIds: readonly string[]): MockItem[] {
     code,
     name,
     categoryId: seedId(0x8, cat),
-    stationId: stationIds[station - 1] as string,
+    ...(station > 0 ? { stationId: stationIds[station - 1] as string } : {}),
+    counterItem: station === 0,
     localPrice: `${local}.00`,
     ...(foreign !== null ? { foreignPrice: `${foreign}.00` } : {}),
     active: true,

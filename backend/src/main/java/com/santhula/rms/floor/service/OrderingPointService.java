@@ -39,6 +39,12 @@ public class OrderingPointService {
         return repository.findById(id).map(p -> new OrderingPointInfo(p.getId(), p.getName()));
     }
 
+    /** The ordering point with this name (case-insensitive), e.g. the seeded "Cashier" and "Reception". */
+    @Transactional(readOnly = true)
+    public Optional<OrderingPointInfo> findByName(String name) {
+        return repository.findByBranchIdAndNameIgnoreCase(properties.branchId(), name).map(p -> new OrderingPointInfo(p.getId(), p.getName()));
+    }
+
     /** Names for the given ids (ids that do not exist are left out). */
     @Transactional(readOnly = true)
     public Map<UUID, String> names(Collection<UUID> ids) {
